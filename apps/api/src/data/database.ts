@@ -1,11 +1,11 @@
-import type { Generated, Kysely } from 'kysely'
+import type { Kysely } from 'kysely'
 import { Migrator } from 'kysely'
 
 export interface Database {
   users: { id: string }
   deck_groups: { id: string; owner_id: string; name: string }
-  decks: { id: string; group_id: string; name: string; next_card_position: Generated<number> }
-  cards: { id: string; deck_id: string; position: number; front: string; back: string }
+  decks: { id: string; group_id: string; name: string }
+  cards: { id: string; deck_id: string; created_at: string; front: string; back: string }
 }
 
 export async function migrateDatabase(db: Kysely<Database>) {
@@ -37,7 +37,6 @@ export async function migrateDatabase(db: Kysely<Database>) {
                 .addColumn('id', 'text', (column) => column.primaryKey().notNull())
                 .addColumn('group_id', 'text', (column) => column.notNull().references('deck_groups.id'))
                 .addColumn('name', 'text', (column) => column.notNull())
-                .addColumn('next_card_position', 'integer', (column) => column.notNull().defaultTo(0))
                 .execute()
               await database.schema
                 .createIndex('decks_group_idx')
@@ -48,10 +47,14 @@ export async function migrateDatabase(db: Kysely<Database>) {
                 .createTable('cards')
                 .addColumn('id', 'text', (column) => column.primaryKey().notNull())
                 .addColumn('deck_id', 'text', (column) => column.notNull().references('decks.id').onDelete('cascade'))
-                .addColumn('position', 'integer', (column) => column.notNull())
+                .addColumn('created_at', 'text', (column) => column.notNull())
                 .addColumn('front', 'text', (column) => column.notNull())
                 .addColumn('back', 'text', (column) => column.notNull())
-                .addUniqueConstraint('cards_deck_position_key', ['deck_id', 'position'])
+                .execute()
+              await database.schema
+                .createIndex('cards_deck_created_idx')
+                .on('cards')
+                .columns(['deck_id', 'created_at'])
                 .execute()
             },
           },

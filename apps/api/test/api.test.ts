@@ -14,12 +14,16 @@ const ownerId = 'local-demo'
 const browserOrigin = 'http://127.0.0.1:5173'
 const cardText = { front: 'Xin ch\u00e0o\n  Hello', back: 'A greeting\n\ud83d\udc4b' }
 
+// Each call returns a later millisecond, so creation order is deterministic.
+let tick = 0
+const clock = () => new Date(Date.UTC(2026, 0, 1, 0, 0, 0, tick++))
+
 async function openFixture(path: string) {
   const db = await openSqlite(path)
   try {
     await migrateDatabase(db)
     await ensureUser(db, ownerId)
-    const repo = createRepository(db)
+    const repo = createRepository(db, clock)
     const app = createApp(repo, { ownerId, allowedOrigins: [browserOrigin] })
     app.addHook('onClose', () => db.destroy())
     return { db, repo, app }
@@ -34,6 +38,7 @@ let dbPath: string
 let fixture: Awaited<ReturnType<typeof openFixture>> | undefined
 
 beforeEach(async () => {
+  tick = 0
   directory = await mkdtemp(join(tmpdir(), 'flashcards-api-'))
   dbPath = join(directory, 'test.sqlite')
   fixture = await openFixture(dbPath)
@@ -65,7 +70,7 @@ async function createDeckThroughApi() {
   return { group, listUrl, deck: deckResponse.json<DeckSummary>() }
 }
 
-test('edits cards in stable order, persists on reopen, and cascades deck deletion', async () => {
+test('lists cards by creation time, keeps createdAt on edit, persists on reopen, and cascades deck deletion', async () => {
   const { app } = getFixture()
   const { group, listUrl, deck } = await createDeckThroughApi()
   const deckUrl = `/api/decks/${deck.id}`
@@ -81,48 +86,42 @@ test('edits cards in stable order, persists on reopen, and cascades deck deletio
   expect(first.json()).toMatchObject(cardText)
 
   const firstCard = first.json<Card>()
+  expect(firstCard.createdAt).toBe('2026-01-01T00:00:00.000Z')
   const edit = { ...cardText, back: `${cardText.back}\nEdited` }
+  const edited = { id: firstCard.id, createdAt: firstCard.createdAt, ...edit }
   const updated = await app.inject({ method: 'PUT', url: `${cardsUrl}/${firstCard.id}`, payload: edit })
   expect(updated.statusCode).toBe(200)
-  expect((await app.inject(deckUrl)).json<Deck>().cards).toEqual([
-    { id: firstCard.id, ...edit }, second.json(), third.json(),
-  ])
+  expect(updated.json()).toEqual(edited)
+  expect((await app.inject(deckUrl)).json<Deck>().cards).toEqual([edited, second.json(), third.json()])
   const remove = await app.inject({ method: 'DELETE', url: `${cardsUrl}/${second.json<Card>().id}` })
   expect(remove.statusCode).toBe(204)
 
   await app.close()
   fixture = await openFixture(dbPath)
   const reopened = fixture.app
-  expect((await reopened.inject(deckUrl)).json()).toEqual({
-    ...deck, cards: [{ id: firstCard.id, ...edit }, third.json()],
-  })
+  expect((await reopened.inject(deckUrl)).json()).toEqual({ ...deck, cards: [edited, third.json()] })
   expect((await reopened.inject({ method: 'DELETE', url: deckUrl })).statusCode).toBe(204)
   expect((await reopened.inject(deckUrl)).statusCode).toBe(404)
   expect((await reopened.inject(listUrl)).json()).toEqual([])
   expect(await fixture.db.selectFrom('cards').select('id').where('deck_id', '=', deck.id).execute()).toEqual([])
 })
 
-test('append operations reserve distinct positions and never fill deleted card slots', async () => {
-  const { db, app } = getFixture()
+test('orders cards by createdAt, not insertion order, and breaks ties by id', async () => {
+  const { db } = getFixture()
   const { deck } = await createDeckThroughApi()
-  const url = `/api/decks/${deck.id}/cards`
-  const results = await Promise.all(Array.from({ length: 6 }, (_, index) => app.inject({
-    method: 'POST', url, payload: { front: `Front ${index}`, back: `Back ${index}` },
-  })))
-  expect(results.map((response) => response.statusCode)).toEqual(Array(6).fill(201))
-  const positions = () => db.selectFrom('cards').select(['id', 'position']).where('deck_id', '=', deck.id)
-    .orderBy('position').execute()
-  const ordered = await positions()
-  const last = ordered.at(-1)
-  expect(last).toBeDefined()
-  expect(new Set(ordered.map((card) => card.position)).size).toBe(6)
+  const stamps = ['2026-03-01T00:00:03.000Z', '2026-03-01T00:00:01.000Z', '2026-03-01T00:00:02.000Z', '2026-03-01T00:00:02.000Z']
+  const queue = [...stamps]
+  const timed = createRepository(db, () => new Date(queue.shift() ?? ''))
+  for (const front of ['Third', 'First', 'SecondA', 'SecondB']) {
+    expect(await timed.addCard(ownerId, deck.id, { front, back: front })).toBeDefined()
+  }
 
-  expect((await app.inject({ method: 'DELETE', url: `${url}/${last?.id}` })).statusCode).toBe(204)
-  const appended = await app.inject({ method: 'POST', url, payload: cardText })
-  expect(appended.statusCode).toBe(201)
-  const newLast = (await positions()).at(-1)
-  expect(newLast?.id).toBe(appended.json<Card>().id)
-  expect(newLast?.position).toBeGreaterThan(last?.position ?? 0)
+  const cards = (await timed.getDeck(ownerId, deck.id))?.cards ?? []
+  expect(cards.map((card) => card.createdAt)).toEqual([...stamps].sort())
+  expect(cards[0]?.front).toBe('First')
+  expect(cards[3]?.front).toBe('Third')
+  const tied = cards.slice(1, 3).map((card) => card.id)
+  expect(tied).toEqual([...tied].sort())
 })
 
 test('does not expose or mutate groups, decks, or cards belonging to another owner', async () => {

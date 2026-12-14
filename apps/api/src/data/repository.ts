@@ -5,7 +5,7 @@ import type { Database } from './database.js'
 
 export type FlashcardRepository = ReturnType<typeof createRepository>
 
-export function createRepository(db: Kysely<Database>) {
+export function createRepository(db: Kysely<Database>, now: () => Date = () => new Date()) {
   const ownedGroups = (ownerId: string) =>
     db.selectFrom('deck_groups').select('id').where('owner_id', '=', ownerId)
   const ownedDecks = (ownerId: string) =>
@@ -41,14 +41,15 @@ export function createRepository(db: Kysely<Database>) {
 
     async getDeck(ownerId: string, deckId: string): Promise<Deck | undefined> {
       const rows = await db.selectFrom('decks').leftJoin('cards', 'cards.deck_id', 'decks.id')
-        .select(['decks.id', 'decks.group_id as groupId', 'decks.name', 'cards.id as cardId', 'cards.front', 'cards.back'])
+        .select(['decks.id', 'decks.group_id as groupId', 'decks.name', 'cards.id as cardId', 'cards.front', 'cards.back', 'cards.created_at as createdAt'])
         .where('decks.id', '=', deckId).where('decks.group_id', 'in', ownedGroups(ownerId))
-        .orderBy('cards.position').execute()
+        .orderBy('cards.created_at').orderBy('cards.id').execute()
       const first = rows[0]
       if (!first) return undefined
       const { id, groupId, name } = first
-      const cards = rows.flatMap(({ cardId, front, back }) =>
-        cardId === null || front === null || back === null ? [] : [{ id: cardId, front, back }],
+      const cards = rows.flatMap(({ cardId, front, back, createdAt }) =>
+        cardId === null || front === null || back === null || createdAt === null
+          ? [] : [{ id: cardId, front, back, createdAt }],
       )
       return { id, groupId, name, cards }
     },
@@ -60,22 +61,25 @@ export function createRepository(db: Kysely<Database>) {
     },
 
     addCard(ownerId: string, deckId: string, card: CardInput): Promise<Card | undefined> {
-      return db.transaction().execute(async (transaction) => {
-        // Reserve the next position with a write, so concurrent inserts cannot pick the same slot.
-        const deck = await transaction.updateTable('decks')
-          .set((eb) => ({ next_card_position: eb('next_card_position', '+', 1) }))
-          .where('id', '=', deckId).where('group_id', 'in', ownedGroups(ownerId))
-          .returning('next_card_position').executeTakeFirst()
-        if (!deck) return undefined
-        return transaction.insertInto('cards')
-          .values({ ...card, id: randomUUID(), deck_id: deckId, position: deck.next_card_position })
-          .returning(['id', 'front', 'back']).executeTakeFirstOrThrow()
-      })
+      const id = randomUUID()
+      const createdAt = now().toISOString()
+      return db.insertInto('cards').columns(['id', 'deck_id', 'created_at', 'front', 'back'])
+        .expression((eb) => eb.selectFrom('decks')
+          .select([
+            eb.val(id).as('id'),
+            'decks.id as deck_id',
+            eb.val(createdAt).as('created_at'),
+            eb.val(card.front).as('front'),
+            eb.val(card.back).as('back'),
+          ])
+          .where('id', '=', deckId).where('group_id', 'in', ownedGroups(ownerId)))
+        .returning(['id', 'front', 'back', 'created_at as createdAt']).executeTakeFirst()
     },
 
     updateCard(ownerId: string, deckId: string, cardId: string, card: CardInput): Promise<Card | undefined> {
       return db.updateTable('cards').set(card).where('id', '=', cardId).where('deck_id', '=', deckId)
-        .where('deck_id', 'in', ownedDecks(ownerId)).returning(['id', 'front', 'back']).executeTakeFirst()
+        .where('deck_id', 'in', ownedDecks(ownerId)).returning(['id', 'front', 'back', 'created_at as createdAt'])
+        .executeTakeFirst()
     },
 
     async deleteCard(ownerId: string, deckId: string, cardId: string): Promise<boolean> {

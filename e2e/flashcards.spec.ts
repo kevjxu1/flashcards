@@ -56,40 +56,53 @@ test('manages a deck and studies a browser-only snapshot', async ({ page, reques
   expect(deckId).toBeTruthy()
   const deckUrl = `/api/decks/${deckId}`
   const saved: Deck = await (await request.get(deckUrl)).json()
+  expect(saved.cards.map((card) => card.front)).toEqual([first.front, second.front, third.front])
   const savedFirst = saved.cards[0]!
   const newBack = 'Hello from another window'
+  const expectedBacks = new Map([[first.front, 'Hello A greeting'], [second.front, 'Thanks'], [third.front, third.back]])
+  const fronts = new Set(expectedBacks.keys())
 
-  await test.step('draw in order, flip, and restart without touching the API', async () => {
+  // Draws and flips cards, returning their fronts in the order shown.
+  async function studyPass(backs: Map<string, string>, count = backs.size) {
+    const seen: string[] = []
+    for (let index = 0; index < count; index++) {
+      await draw.click()
+      await expect(study.getByText('Front', { exact: true })).toBeVisible()
+      const front = await back.innerText()
+      seen.push(front)
+      await flip.click()
+      await expect(back).toHaveText(backs.get(front) ?? 'unexpected card')
+    }
+    return seen
+  }
+
+  await test.step('study in creation order, shuffle the undrawn cards, and restart without touching the API', async () => {
     await openStudy.click()
     await expect(draw).toBeVisible()
-    await expect(study.getByRole('button', { name: /shuffle/i })).toHaveCount(0)
+    await expect(study.getByRole('button', { name: 'Shuffle remaining' })).toBeVisible()
     const apiRequests: string[] = []
     const recordApi = (event: { url(): string }) => {
       if (new URL(event.url()).pathname.startsWith('/api/')) apiRequests.push(event.url())
     }
     page.on('request', recordApi)
     try {
-      await draw.click()
-      await expect(back).toHaveText(first.front)
-      await expect(study.getByText('A greeting', { exact: false })).toHaveCount(0)
       const update = await request.put(`${deckUrl}/cards/${savedFirst.id}`, {
         data: { front: first.front, back: newBack },
       })
       expect(update.ok()).toBeTruthy()
-      await flip.click()
-      await expect(back).toHaveText('Hello A greeting')
 
-      for (const card of [{ ...second, back: 'Thanks' }, third]) {
-        await draw.click()
-        await expect(back).toHaveText(card.front)
-        await flip.click()
-        await expect(back).toHaveText(card.back)
-      }
-      await expect(study.getByText('Pass complete', { exact: false })).toBeVisible()
-      await study.getByRole('button', { name: 'Restart pass' }).click()
-      await draw.click()
-      await flip.click()
+      const played = await studyPass(expectedBacks, 1)
+      expect(played).toEqual([first.front])
+      await study.getByRole('button', { name: 'Shuffle remaining' }).click()
       await expect(back).toHaveText('Hello A greeting')
+      played.push(...await studyPass(expectedBacks, 2))
+      expect(new Set(played)).toEqual(fronts)
+      await expect(study.getByText('Pass complete', { exact: false })).toBeVisible()
+      await expect(draw).toHaveCount(0)
+      await expect(study.getByRole('button', { name: 'Shuffle remaining' })).toHaveCount(0)
+
+      await study.getByRole('button', { name: 'Restart pass' }).click()
+      expect(await studyPass(expectedBacks)).toEqual(played)
       expect(apiRequests).toEqual([])
     } finally {
       page.off('request', recordApi)
@@ -99,9 +112,8 @@ test('manages a deck and studies a browser-only snapshot', async ({ page, reques
   await test.step('load saved edits in a new session and confirm deck deletion', async () => {
     await study.getByRole('button', { name: 'Exit study' }).click()
     await openStudy.click()
-    await draw.click()
-    await flip.click()
-    await expect(back).toHaveText(newBack)
+    const order = await studyPass(new Map([...expectedBacks, [first.front, newBack]]))
+    expect(order).toEqual([first.front, second.front, third.front])
     await page.reload()
     await expect(study).toHaveCount(0)
     await group.click()

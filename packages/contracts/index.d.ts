@@ -18,6 +18,7 @@ export interface CardInput {
 
 export interface Card extends CardInput {
   id: string
+  createdAt: string
 }
 
 export interface Deck extends DeckSummary {

@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import type { Deck } from '@flashcards/contracts'
-import { beginStudy, draw, flip, restartPass } from './study'
+import { beginStudy, draw, flip, restartPass, shuffleRemaining } from './study'
 
 export function StudySession({ deck, onExit }: { deck: Deck; onExit: () => void }) {
   const [study, setStudy] = useState(() => beginStudy(deck.cards))
-  const total = study.snapshot.length
+  const total = study.order.length
   const remaining = study.remaining.length
   const complete = total > 0 && remaining === 0
   return (
@@ -39,6 +39,11 @@ export function StudySession({ deck, onExit }: { deck: Deck; onExit: () => void 
           <button className="secondary" disabled={!study.drawn || study.revealed} onClick={() => setStudy(flip)}>
             Flip card
           </button>
+          {remaining > 0 && (
+            <button className="secondary" disabled={remaining < 2} onClick={() => setStudy(shuffleRemaining)}>
+              Shuffle remaining
+            </button>
+          )}
         </div>
       )}
     </section>

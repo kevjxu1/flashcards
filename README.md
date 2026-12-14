@@ -13,7 +13,7 @@ npm run dev
 
 Open **http://127.0.0.1:5173**. Vite proxies API requests to `127.0.0.1:3000`. Both services bind only to loopback. The server selects a fixed demo account; do not expose this checkpoint to other devices or the internet.
 
-Create a deck group, create a deck, and add cards. **Study deck** loads a fresh snapshot. Draw cards in the deck's saved order and flip them without contacting the API. **Restart pass** reuses the snapshot; exiting or refreshing ends the session.
+Create a deck group, create a deck, and add cards. **Study deck** loads a fresh snapshot in creation order. Draw cards and flip them, or shuffle the cards not yet drawn, without contacting the API. **Restart pass** repeats the previous order; exiting or refreshing ends the session.
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |

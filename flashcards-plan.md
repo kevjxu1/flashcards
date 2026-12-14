@@ -8,12 +8,12 @@ Build a text-only web app with a TypeScript API running on Node.js LTS and Fasti
 
 - Users can create and list deck groups. Each deck belongs to exactly one group owned by the user. For example, the `Vietnamese` group can contain `Greetings`, `Numbers`, and `Food` decks.
 - Users can create, list, open, and delete decks. Confirm deck deletion and remove the deck and its cards in the same database transaction. Deck renaming, moving decks between groups, and deleting groups are outside the MVP.
-- Users can create, view, update, and delete cards in a deck. Each card has text on the front and back. Cards have a stable default order.
+- Users can create, view, update, and delete cards in a deck. Each card has text on the front and back.
 - Store users, groups, decks, and cards in PostgreSQL. Use foreign keys to enforce their relationships, index the lookups used to load groups, decks, and cards, and check ownership on every API operation.
 
 ### Study a deck
 
-- Start a session with a snapshot of the saved deck in its default order. The browser holds a queue of the undrawn cards.
+- Start a session with a snapshot of the saved deck, ordered by creation time. The browser holds a queue of the undrawn cards.
 - Drawing removes the first card from the session queue, shows its front, and hides its back. Flipping the drawn card reveals its back.
 - A card cannot be drawn twice in one pass. When the queue is empty, keep the last drawn card flippable and let the user explicitly start another pass. If the deck has no cards, show an empty state.
 - Refreshing ends the session. Saved edits take effect the next time the user starts a session, not midway through the current one. Both sides are downloaded at the start, so the back is hidden in the UI, not inaccessible to the browser.
@@ -21,8 +21,8 @@ Build a text-only web app with a TypeScript API running on Node.js LTS and Fasti
 ## Additional features
 
 - **Google sign-in:** Users can create and access an account using an existing Google account via standard OpenID Connect. Ship sign-in with the first cloud release so users can access only their own decks.
-- **Export a deck:** Download a versioned UTF-8 JSON file containing the deck name and the cards in order, including both sides.
-- **Import a deck:** Upload a JSON file and select an owned destination group. Validate the file size, format version, card count, and content before saving. Create a new deck rather than overwriting one, preserve card order, and reject invalid files without saving a partial deck.
+- **Export a deck:** Download a versioned UTF-8 JSON file containing the deck name and its cards, including both sides.
+- **Import a deck:** Upload a JSON file and select an owned destination group. Validate the file size, format version, card count, and content before saving. Create a new deck rather than overwriting one, and reject invalid files without saving a partial deck.
 
 ## Scale estimation
 
@@ -69,8 +69,8 @@ Skip Blob Storage, Redis, and Kubernetes for the MVP. JSON files can pass throug
 
 Build deck management and the complete study loop first. Include Google sign-in before the first cloud release, then add file round-tripping.
 
-- Verify that each pass draws cards in saved order without repeats, leaves the saved deck unchanged, and allows flipping the last card.
+- Verify that no card repeats within a pass, studying leaves the saved deck unchanged, and the last card can still be flipped.
 - Verify that users cannot access each other's decks and that deleting a deck removes its cards.
-- Verify that export and re-import preserve Unicode text and card order, and that failed imports leave no partial deck.
+- Verify that export and re-import preserve Unicode text, and that failed imports leave no partial deck.
 - Verify the 7-day compression and 30-day deletion boundaries, that a failed archive leaves the original intact, that the job catches up after a missed run, and that logs survive redeployment without collisions between replicas.
 - Load-test bursts of deck fetches and imports with representative decks before choosing production capacity.
