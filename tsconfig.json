@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "types": ["node"]
+  },
+  "include": ["*.config.ts", "e2e/**/*.ts"]
+}

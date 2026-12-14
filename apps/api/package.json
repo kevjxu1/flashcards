@@ -1,0 +1,25 @@
+{
+  "name": "@flashcards/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "logs:maintain": "tsx src/maintain-logs.ts"
+  },
+  "dependencies": {
+    "@flashcards/contracts": "0.0.0",
+    "better-sqlite3": "^12.6.2",
+    "fastify": "^5.10.0",
+    "kysely": "^0.28.8",
+    "rotating-file-stream": "^4.0.0",
+    "tar": "^7.5.11"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "tsx": "^4.21.0"
+  }
+}
