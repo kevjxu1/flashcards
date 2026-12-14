@@ -14,7 +14,8 @@ export async function migrateDatabase(db: Kysely<Database>) {
     provider: {
       async getMigrations() {
         return {
-          '001_flashcards': {
+          // Name migrations by UTC creation time (YYYYMMDDHHmm).
+          '202612140509': {
             async up(database) {
               await database.schema
                 .createTable('users')

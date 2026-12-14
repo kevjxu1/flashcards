@@ -41,4 +41,4 @@ npm run test:e2e
 
 To use an installed Chrome instead of downloading Chromium, set `PLAYWRIGHT_CHANNEL=chrome` before the browser test. The test starts its own servers on ports 59300 and 59301 and uses an isolated database and log directory under `test-results`.
 
-SQLite setup lives in `apps\api\src\data\sqlite.ts`. Repositories and migrations use Kysely and keep driver-specific operations out of the routes and client. A future PostgreSQL deployment needs a PostgreSQL dialect, migration and repository verification, and a separate data transfer. Azure, Google sign-in, and import/export are outside this checkpoint.
+SQLite setup lives in `apps\api\src\data\sqlite.ts`. Repositories and migrations use Kysely and keep driver-specific operations out of the routes and client. Name each migration in `apps\api\src\data\database.ts` with its UTC creation time as `YYYYMMDDHHmm`; Kysely applies them in name order. A future PostgreSQL deployment needs a PostgreSQL dialect, migration and repository verification, and a separate data transfer. Azure, Google sign-in, and import/export are outside this checkpoint.
