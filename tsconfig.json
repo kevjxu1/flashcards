@@ -4,5 +4,5 @@
     "module": "NodeNext",
     "types": ["node"]
   },
-  "include": ["*.config.ts", "e2e/**/*.ts"]
+  "include": ["*.config.ts", "e2e/**/*.ts", "scripts/**/*.ts"]
 }

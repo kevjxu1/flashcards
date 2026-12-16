@@ -1,7 +1,19 @@
-import type { Card, CardInput, Deck, DeckSummary, Group } from '@flashcards/contracts'
+import type { Card, CardInput, Deck, DeckSummary, Group, SessionInfo } from '@flashcards/contracts'
+
+const expiredListeners = new Set<() => void>()
+
+// Lets the app return to the sign-in screen when any request finds the session gone.
+export function onSessionExpired(listener: () => void) {
+  expiredListeners.add(listener)
+  return () => { expiredListeners.delete(listener) }
+}
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, options)
+  if (response.status === 401) {
+    expiredListeners.forEach((listener) => listener())
+    throw new Error('Your session has expired. Sign in again.')
+  }
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null)
     const message = body && typeof body === 'object' && 'error' in body ? body.error : undefined
@@ -15,6 +27,8 @@ const json = (method: 'POST' | 'PUT', body: object) => ({
 })
 
 export const api = {
+  session: (signal: AbortSignal) => request<SessionInfo>('/auth/me', { signal }),
+  signOut: () => request<void>('/auth/logout', { method: 'POST' }),
   groups: (signal: AbortSignal) => request<Group[]>('/groups', { signal }),
   createGroup: (name: string) => request<Group>('/groups', json('POST', { name })),
   decks: (groupId: string, signal: AbortSignal) => request<DeckSummary[]>(`/groups/${groupId}/decks`, { signal }),

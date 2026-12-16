@@ -4,22 +4,31 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/main.ts",
+    "dev": "cross-env APP_MODE=debug tsx watch src/main.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit",
     "logs:maintain": "tsx src/maintain-logs.ts"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/static": "^11.0.0",
     "@flashcards/contracts": "0.0.0",
-    "better-sqlite3": "^12.6.2",
     "fastify": "^5.10.0",
     "kysely": "^0.28.8",
+    "openid-client": "^6.9.1",
+    "pg": "^8.23.1",
     "rotating-file-stream": "^4.0.0",
     "tar": "^7.5.11"
   },
+  "optionalDependencies": {
+    "better-sqlite3": "^12.6.2"
+  },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.21.0"
   }
 }

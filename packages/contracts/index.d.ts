@@ -24,3 +24,15 @@ export interface Card extends CardInput {
 export interface Deck extends DeckSummary {
   cards: Card[]
 }
+
+export type Environment = 'debug' | 'ppe' | 'production'
+
+export interface SessionUser {
+  name: string
+  email: string
+}
+
+export interface SessionInfo {
+  environment: Environment
+  user: SessionUser | null
+}

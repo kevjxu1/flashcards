@@ -24,7 +24,7 @@ async function openFixture(path: string) {
     await migrateDatabase(db)
     await ensureUser(db, ownerId)
     const repo = createRepository(db, clock)
-    const app = createApp(repo, { ownerId, allowedOrigins: [browserOrigin] })
+    const app = createApp(repo, { mode: 'debug', ownerId, allowedOrigins: [browserOrigin] })
     app.addHook('onClose', () => db.destroy())
     return { db, repo, app }
   } catch (error) {
@@ -169,6 +169,15 @@ test('rejects malformed input, client-selected identity and non-local browser ac
   expect((await app.inject({ ...input, headers: { origin: browserOrigin } })).statusCode).toBe(201)
 })
 
+test('reports the debug environment and readiness, and has no Google sign-in routes', async () => {
+  const { app } = getFixture()
+  expect((await app.inject('/api/auth/me')).json()).toEqual({
+    environment: 'debug', user: { name: 'Local demo', email: '' },
+  })
+  expect((await app.inject('/api/ready')).json()).toEqual({ status: 'ready' })
+  expect((await app.inject('/api/auth/google/login')).statusCode).toBe(404)
+})
+
 test('uses standard Fastify request logs without raw URLs, tokens or card content', async () => {
   const { repo } = getFixture()
   const { deck } = await createDeckThroughApi()
@@ -179,7 +188,7 @@ test('uses standard Fastify request logs without raw URLs, tokens or card conten
       done()
     },
   })
-  const app = createApp(repo, { ownerId, logger: { stream } })
+  const app = createApp(repo, { mode: 'debug', ownerId, allowedOrigins: [], logger: { stream } })
   try {
     const response = await app.inject({
       method: 'POST',

@@ -69,6 +69,20 @@ button.danger:enabled:hover { background: #fff0ed; }
   font-size: .85rem;
   white-space: nowrap;
 }
+.masthead-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .75rem; }
+.account { overflow-wrap: anywhere; font-size: .9rem; }
+.page-status { max-width: 32rem; margin: 3rem auto; padding: 0 1rem; display: grid; gap: .75rem; }
+.sign-in { grid-column: 1 / -1; width: min(100%, 32rem); margin-inline: auto; justify-items: start; }
+.button-link {
+  display: inline-block;
+  padding: .6rem 1rem;
+  border-radius: .55rem;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 650;
+  text-decoration: none;
+}
+.button-link:hover { background: var(--accent-dark); }
 .workspace {
   display: grid;
   grid-template-columns: minmax(10.25rem, 1fr) minmax(10.25rem, 1fr) minmax(0, 3fr);

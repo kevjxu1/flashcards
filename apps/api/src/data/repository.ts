@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import type { Card, CardInput, Deck, DeckSummary, Group } from '@flashcards/contracts'
 import type { Kysely } from 'kysely'
+import { sql } from 'kysely'
 import type { Database } from './database.js'
 
 export type FlashcardRepository = ReturnType<typeof createRepository>
+
+export interface GoogleProfile {
+  sub: string
+  email: string
+  name: string
+}
 
 export function createRepository(db: Kysely<Database>, now: () => Date = () => new Date()) {
   const ownedGroups = (ownerId: string) =>
@@ -12,6 +19,30 @@ export function createRepository(db: Kysely<Database>, now: () => Date = () => n
     db.selectFrom('decks').select('id').where('group_id', 'in', ownedGroups(ownerId))
 
   return {
+    async ping(): Promise<void> {
+      await sql`select 1`.execute(db)
+    },
+
+    // Identity is keyed on Google's stable subject id; email and name are refreshed at each sign-in.
+    async upsertGoogleUser(profile: GoogleProfile): Promise<string> {
+      const row = await db.insertInto('users')
+        .values({
+          id: randomUUID(),
+          google_sub: profile.sub,
+          email: profile.email,
+          name: profile.name,
+          created_at: now().toISOString(),
+        })
+        .onConflict((conflict) => conflict.column('google_sub').doUpdateSet({ email: profile.email, name: profile.name }))
+        .returning('id').executeTakeFirstOrThrow()
+      return row.id
+    },
+
+    async getUser(id: string): Promise<{ id: string; email: string; name: string } | undefined> {
+      const row = await db.selectFrom('users').select(['id', 'email', 'name']).where('id', '=', id).executeTakeFirst()
+      return row && row.email !== null && row.name !== null ? { id: row.id, email: row.email, name: row.name } : undefined
+    },
+
     listGroups(ownerId: string): Promise<Group[]> {
       return db.selectFrom('deck_groups').select(['id', 'name']).where('owner_id', '=', ownerId)
         .orderBy('name').orderBy('id').execute()

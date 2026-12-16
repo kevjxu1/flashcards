@@ -2,7 +2,13 @@ import type { Kysely } from 'kysely'
 import { Migrator } from 'kysely'
 
 export interface Database {
-  users: { id: string }
+  users: {
+    id: string
+    google_sub: string | null
+    email: string | null
+    name: string | null
+    created_at: string | null
+  }
   deck_groups: { id: string; owner_id: string; name: string }
   decks: { id: string; group_id: string; name: string }
   cards: { id: string; deck_id: string; created_at: string; front: string; back: string }
@@ -15,11 +21,23 @@ export async function migrateDatabase(db: Kysely<Database>) {
       async getMigrations() {
         return {
           // Name migrations by UTC creation time (YYYYMMDDHHmm).
+          // The app is not deployed yet, so schema changes edit this migration. Once any shared database exists,
+          // add a new migration instead: Kysely skips a migration that has already run, so an edit would never apply.
           '202612140509': {
             async up(database) {
               await database.schema
                 .createTable('users')
                 .addColumn('id', 'text', (column) => column.primaryKey().notNull())
+                .addColumn('google_sub', 'text')
+                .addColumn('email', 'text')
+                .addColumn('name', 'text')
+                .addColumn('created_at', 'text')
+                .execute()
+              await database.schema
+                .createIndex('users_google_sub_idx')
+                .on('users')
+                .column('google_sub')
+                .unique()
                 .execute()
               await database.schema
                 .createTable('deck_groups')
