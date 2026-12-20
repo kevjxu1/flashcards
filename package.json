@@ -16,7 +16,6 @@
     "typecheck": "tsc --noEmit && npm run typecheck --workspaces --if-present",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "smoke:hosted": "npm run build && tsx scripts/smoke-hosted.ts",
     "logs:maintain": "npm run logs:maintain -w @flashcards/api"
   },
   "devDependencies": {

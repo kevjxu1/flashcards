@@ -86,9 +86,8 @@ npm test
 npm run build
 npx playwright install chromium
 npm run test:e2e
-npm run smoke:hosted
 ```
 
 `npm test` runs the repository tests against SQLite and a temporary PostgreSQL started by the `embedded-postgres` package. To use your own server instead, set `TEST_DATABASE_URL` to an admin URL that may create databases.
 
-`npm run test:e2e` checks the full workflow in debug mode. It starts its own servers on ports 59300 and 59301 with an isolated database and log directory under `test-results`, and must start from an empty `test-results`. `npm run smoke:hosted` builds the app, starts it in PPE mode against a temporary PostgreSQL, and checks sign-in handling, host and origin rules, security headers, probes, and the signed-in workflow in a browser. Set `PLAYWRIGHT_CHANNEL=chrome` to use an installed Chrome for either browser check.
+`npm run test:e2e` checks the full workflow in debug mode. It starts its own servers on ports 59300 and 59301 with an isolated database and log directory under `test-results`, and must start from an empty `test-results`. Set `PLAYWRIGHT_CHANNEL=chrome` to use an installed Chrome for the browser check.
