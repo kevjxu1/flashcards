@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { beginStudy, draw, flip, restartPass, shuffleRemaining } from '../src/study'
+import { beginStudy, draw, flip, remainingShuffled, restartPass, setStartFace, shuffleRemaining } from '../src/study'
 import type { StudyState } from '../src/study'
 
 const card = (id: string, second: number) => ({
@@ -37,14 +37,38 @@ test('draws each card once in order and can flip the last card', () => {
   expect(flip(start)).toBe(start)
 
   const first = draw(start)
-  expect(first.revealed).toBe(false)
-  expect(flip(first).revealed).toBe(true)
-  expect(draw(flip(first)).revealed).toBe(false)
+  expect(first.face).toBe('front')
 
   const { state, drawnIds } = drawAll(start)
   expect(drawnIds).toEqual(['a', 'b', 'c', 'd'])
   expect(draw(state)).toBe(state)
-  expect(flip(state)).toMatchObject({ revealed: true, drawn: { id: 'd', back: 'Back d' } })
+  expect(flip(state)).toMatchObject({ face: 'back', drawn: { id: 'd', back: 'Back d' } })
+})
+
+test('flips a card back and forth any number of times, and the next card starts on the front', () => {
+  let state = draw(beginStudy(unordered))
+  const faces: string[] = []
+  for (let turn = 0; turn < 5; turn++) {
+    state = flip(state)
+    faces.push(state.face)
+  }
+  expect(faces).toEqual(['back', 'front', 'back', 'front', 'back'])
+  expect(state.drawn?.id).toBe('a')
+  expect(draw(state)).toMatchObject({ face: 'front', drawn: { id: 'b' } })
+})
+
+test('can start each card on its back, and the choice only affects cards drawn afterwards', () => {
+  const onScreen = draw(beginStudy(unordered))
+  const changed = setStartFace(onScreen, 'back')
+  expect(changed.face).toBe('front')
+  expect(changed.drawn).toBe(onScreen.drawn)
+
+  const next = draw(changed)
+  expect(next).toMatchObject({ face: 'back', drawn: { id: 'b' } })
+  expect(flip(next).face).toBe('front')
+  expect(flip(flip(next)).face).toBe('back')
+  expect(draw(setStartFace(next, 'front')).face).toBe('front')
+  expect(setStartFace(next, 'back')).toBe(next)
 })
 
 test('shuffles only the cards not yet drawn and leaves the drawn card as is', () => {
@@ -53,22 +77,78 @@ test('shuffles only the cards not yet drawn and leaves the drawn card as is', ()
   expect(ids(shuffled.remaining)).toEqual(['c', 'd', 'b'])
   expect(ids(shuffled.order)).toEqual(['a', 'c', 'd', 'b'])
   expect(shuffled.drawn?.id).toBe('a')
-  expect(shuffled.revealed).toBe(true)
+  expect(shuffled.face).toBe('back')
   expect(drawAll(shuffled).drawnIds).toEqual(['c', 'd', 'b'])
+})
+
+test('refuses to shuffle again while the remaining cards are already shuffled', () => {
+  const start = beginStudy(unordered)
+  expect(remainingShuffled(start)).toBe(false)
+  const shuffled = shuffleRemaining(start, firstPick)
+  expect(ids(shuffled.order)).toEqual(['b', 'c', 'd', 'a'])
+  expect(remainingShuffled(shuffled)).toBe(true)
+  expect(shuffleRemaining(shuffled, () => 0.99)).toBe(shuffled)
+
+  const drawnSome = draw(draw(shuffled))
+  expect(remainingShuffled(drawnSome)).toBe(true)
+  expect(shuffleRemaining(drawnSome, () => 0.99)).toBe(drawnSome)
+})
+
+test('does not shuffle fewer than two remaining cards', () => {
+  const oneLeft = draw(draw(draw(beginStudy(unordered))))
+  expect(oneLeft.remaining).toHaveLength(1)
+  expect(shuffleRemaining(oneLeft, firstPick)).toBe(oneLeft)
+  expect(remainingShuffled(oneLeft)).toBe(false)
 })
 
 test('restarts in the previous order, including a mid-pass shuffle', () => {
   const plain = restartPass(drawAll(beginStudy(unordered)).state)
   expect(ids(plain.remaining)).toEqual(['a', 'b', 'c', 'd'])
   expect(plain.drawn).toBeUndefined()
-  expect(plain.revealed).toBe(false)
+  expect(plain.face).toBe('front')
 
   const shuffledPass = drawAll(shuffleRemaining(draw(beginStudy(unordered)), firstPick)).state
   expect(ids(restartPass(shuffledPass).remaining)).toEqual(['a', 'c', 'd', 'b'])
+})
+
+test('after a shuffle before any draw, the replayed pass stays shuffled and the shuffle stays refused', () => {
+  const shuffledAtStart = shuffleRemaining(beginStudy(unordered), firstPick)
+  const restarted = restartPass(drawAll(shuffledAtStart).state)
+  expect(ids(restarted.remaining)).toEqual(['b', 'c', 'd', 'a'])
+  expect(remainingShuffled(restarted)).toBe(true)
+  expect(shuffleRemaining(restarted, () => 0.99)).toBe(restarted)
+})
+
+test('after a mid-pass shuffle, a restarted pass can be shuffled again until it passes the shuffled stretch', () => {
+  const midPass = shuffleRemaining(draw(draw(beginStudy(unordered))), firstPick)
+  expect(ids(midPass.order)).toEqual(['a', 'b', 'd', 'c'])
+  const finished = drawAll(midPass).state
+  expect(remainingShuffled(finished)).toBe(true)
+
+  const replay = restartPass(finished)
+  expect(ids(replay.remaining)).toEqual(['a', 'b', 'd', 'c'])
+  expect(remainingShuffled(replay)).toBe(false)
+
+  const reshuffled = shuffleRemaining(replay, firstPick)
+  expect(ids(reshuffled.order)).toEqual(['b', 'd', 'c', 'a'])
+  expect(remainingShuffled(reshuffled)).toBe(true)
+
+  const pastTheShuffledStart = draw(draw(replay))
+  expect(remainingShuffled(pastTheShuffledStart)).toBe(true)
+  expect(shuffleRemaining(pastTheShuffledStart, () => 0.99)).toBe(pastTheShuffledStart)
+})
+
+test('restarting keeps the show-back-first choice', () => {
+  const backFirst = setStartFace(drawAll(beginStudy(unordered)).state, 'back')
+  const restarted = restartPass(backFirst)
+  expect(restarted.startFace).toBe('back')
+  expect(draw(restarted).face).toBe('back')
 })
 
 test('handles an empty deck', () => {
   const empty = beginStudy([])
   expect(draw(empty)).toBe(empty)
   expect(flip(empty)).toBe(empty)
+  expect(shuffleRemaining(empty)).toBe(empty)
+  expect(remainingShuffled(empty)).toBe(false)
 })

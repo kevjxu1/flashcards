@@ -14,7 +14,7 @@ Build a text-only web app with a TypeScript API running on Node.js LTS and Fasti
 ### Study a deck
 
 - Start a session with a snapshot of the saved deck, ordered by creation time. The browser holds a queue of the undrawn cards.
-- Drawing removes the first card from the session queue, shows its front, and hides its back. Flipping the drawn card reveals its back.
+- Drawing removes the first card from the session queue and shows one side of it. By default that is the front, and **Show back first** makes it the back; changing the option affects only cards drawn afterwards, and each new study session starts front-first. Flipping the drawn card turns it over to the other side, as many times as wanted.
 - A card cannot be drawn twice in one pass. When the queue is empty, keep the last drawn card flippable and let the user explicitly start another pass. If the deck has no cards, show an empty state.
 - Refreshing ends the session. Saved edits take effect the next time the user starts a session, not midway through the current one. Both sides are downloaded at the start, so the back is hidden in the UI, not inaccessible to the browser.
 
@@ -69,7 +69,7 @@ Skip Blob Storage, Redis, and Kubernetes for the MVP. JSON files can pass throug
 
 Build deck management and the complete study loop first. Include Google sign-in before the first cloud release, then add file round-tripping.
 
-- Verify that no card repeats within a pass, studying leaves the saved deck unchanged, and the last card can still be flipped.
+- Verify that no card repeats within a pass, studying leaves the saved deck unchanged, a card can be flipped any number of times (including the last card), Show back first affects only later draws, and Shuffle remaining is disabled while every remaining card is already shuffled.
 - Verify that users cannot access each other's decks and that deleting a deck removes its cards.
 - Verify that export and re-import preserve Unicode text, and that failed imports leave no partial deck.
 - Verify the 7-day compression and 30-day deletion boundaries, that a failed archive leaves the original intact, that the job catches up after a missed run, and that logs survive redeployment without collisions between replicas.

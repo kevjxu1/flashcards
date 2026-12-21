@@ -16,6 +16,8 @@ test('manages a deck and studies a browser-only snapshot', async ({ page, reques
   const draw = study.getByRole('button', { name: 'Draw card' })
   const flip = study.getByRole('button', { name: 'Flip card' })
   const back = study.locator('.face')
+  const backFirst = study.getByRole('checkbox', { name: 'Show back first' })
+  const shuffle = study.getByRole('button', { name: 'Shuffle remaining' })
   const browserErrors: string[] = []
   page.on('pageerror', (error) => browserErrors.push(error.message))
 
@@ -79,7 +81,8 @@ test('manages a deck and studies a browser-only snapshot', async ({ page, reques
   await test.step('study in creation order, shuffle the undrawn cards, and restart without touching the API', async () => {
     await openStudy.click()
     await expect(draw).toBeVisible()
-    await expect(study.getByRole('button', { name: 'Shuffle remaining' })).toBeVisible()
+    await expect(shuffle).toBeEnabled()
+    await expect(backFirst).not.toBeChecked()
     const apiRequests: string[] = []
     const recordApi = (event: { url(): string }) => {
       if (new URL(event.url()).pathname.startsWith('/api/')) apiRequests.push(event.url())
@@ -93,16 +96,51 @@ test('manages a deck and studies a browser-only snapshot', async ({ page, reques
 
       const played = await studyPass(expectedBacks, 1)
       expect(played).toEqual([first.front])
-      await study.getByRole('button', { name: 'Shuffle remaining' }).click()
+
+      // A card can be turned over any number of times.
+      await expect(flip).toBeEnabled()
+      await flip.click()
+      await expect(study.getByText('Front', { exact: true })).toBeVisible()
+      await expect(back).toHaveText(first.front)
+      await flip.click()
+      await expect(study.getByText('Back', { exact: true })).toBeVisible()
       await expect(back).toHaveText('Hello A greeting')
+      await expect(flip).toBeEnabled()
+
+      // Shuffling the undrawn cards once leaves nothing more to shuffle, and says so.
+      await expect(shuffle).toBeEnabled()
+      await shuffle.click()
+      await expect(back).toHaveText('Hello A greeting')
+      await expect(shuffle).toBeDisabled()
+      await expect(study.getByText('Remaining cards are already shuffled')).toBeVisible()
       played.push(...await studyPass(expectedBacks, 2))
       expect(new Set(played)).toEqual(fronts)
       await expect(study.getByText('Pass complete', { exact: false })).toBeVisible()
       await expect(draw).toHaveCount(0)
-      await expect(study.getByRole('button', { name: 'Shuffle remaining' })).toHaveCount(0)
+      await expect(shuffle).toHaveCount(0)
 
       await study.getByRole('button', { name: 'Restart pass' }).click()
       expect(await studyPass(expectedBacks)).toEqual(played)
+
+      // The replayed pass starts with one card that was drawn before the shuffle, so it can be shuffled again.
+      await study.getByRole('button', { name: 'Restart pass' }).click()
+      await expect(shuffle).toBeEnabled()
+
+      // Show back first applies to the cards drawn after the box is ticked, never to the card on screen.
+      await backFirst.check()
+      await draw.click()
+      await expect(study.getByText('Back', { exact: true })).toBeVisible()
+      await expect(back).toHaveText(expectedBacks.get(played[0] ?? '') ?? 'unexpected card')
+      await backFirst.uncheck()
+      await expect(study.getByText('Back', { exact: true })).toBeVisible()
+      await expect(back).toHaveText(expectedBacks.get(played[0] ?? '') ?? 'unexpected card')
+      await flip.click()
+      await expect(study.getByText('Front', { exact: true })).toBeVisible()
+      await expect(back).toHaveText(played[0] ?? '')
+      await draw.click()
+      await expect(study.getByText('Front', { exact: true })).toBeVisible()
+      await expect(back).toHaveText(played[1] ?? '')
+      await backFirst.check()
       expect(apiRequests).toEqual([])
     } finally {
       page.off('request', recordApi)
@@ -112,6 +150,8 @@ test('manages a deck and studies a browser-only snapshot', async ({ page, reques
   await test.step('load saved edits in a new session and confirm deck deletion', async () => {
     await study.getByRole('button', { name: 'Exit study' }).click()
     await openStudy.click()
+    // A new session starts front-first, even though the last one ended with the box ticked.
+    await expect(backFirst).not.toBeChecked()
     const order = await studyPass(new Map([...expectedBacks, [first.front, newBack]]))
     expect(order).toEqual([first.front, second.front, third.front])
     await page.reload()

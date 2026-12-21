@@ -168,6 +168,9 @@ textarea { resize: vertical; }
 }
 .study-card.revealed { background: #e6eee4; }
 .face { font-size: clamp(1.2rem, 4vw, 2rem); }
+.study-option { display: flex; align-items: center; gap: .5rem; width: fit-content; margin: 0 0 .65rem; }
+.study-option input { width: 1.1rem; min-height: 1.1rem; padding: 0; }
+.study-hint { font-size: .9rem; }
 
 @media (max-width: 53rem) {
   .workspace { grid-template-columns: repeat(2, minmax(0, 1fr)); }
