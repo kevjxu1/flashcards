@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import cookie from '@fastify/cookie'
-import type { SessionInfo } from '@flashcards/contracts'
+import type { DeckSummary, Group, SessionInfo } from '@flashcards/contracts'
 import type { FastifyInstance } from 'fastify'
 import type { Kysely } from 'kysely'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest'
@@ -181,6 +181,44 @@ describe('host and origin rules', () => {
     for (let index = 0; index < 6; index++) {
       expect((await app.inject({ url: '/api/health', headers: { host: '10.0.0.4' } })).statusCode).toBe(200)
     }
+  })
+})
+
+describe('deck export and import', () => {
+  const file = { format: 'flashcards-deck', version: 1, name: 'Deck', cards: [{ front: 'F', back: 'B' }] }
+
+  async function signedInGroup() {
+    const { app } = buildApp()
+    const { session } = await signIn(app)
+    const created = await app.inject({ method: 'POST', url: '/api/groups', headers: asUser(session), payload: { name: 'G' } })
+    return { app, session, url: `/api/groups/${created.json<Group>().id}/import` }
+  }
+
+  test('requires sign-in before the upload is read, and a matching Origin', async () => {
+    const { app, session, url } = await signedInGroup()
+    const signedOut = { host, origin }
+
+    expect((await app.inject({ method: 'POST', url, headers: signedOut, payload: file })).statusCode).toBe(401)
+    // The sign-in check comes first, so an oversized upload is told to sign in rather than that it is too large.
+    const oversized = { ...file, name: 'x'.repeat(6 * 1024 * 1024) }
+    expect((await app.inject({ method: 'POST', url, headers: signedOut, payload: oversized })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'POST', url, headers: { host, cookie: session }, payload: file })).statusCode).toBe(403)
+
+    const imported = await app.inject({ method: 'POST', url, headers: asUser(session), payload: file })
+    expect(imported.statusCode).toBe(201)
+    const exportUrl = `/api/decks/${imported.json<DeckSummary>().id}/export`
+    expect((await app.inject({ url: exportUrl, headers: { host } })).statusCode).toBe(401)
+    expect(JSON.parse((await app.inject({ url: exportUrl, headers: asUser(session) })).body)).toEqual(file)
+  })
+
+  test('allows only ten imports a minute', async () => {
+    const { app, session, url } = await signedInGroup()
+    const statuses: number[] = []
+    for (let index = 0; index < 11; index++) {
+      statuses.push((await app.inject({ method: 'POST', url, headers: asUser(session), payload: { format: 'other' } })).statusCode)
+    }
+    expect(statuses).toEqual([...Array<number>(10).fill(400), 429])
+    expect((await app.inject({ method: 'POST', url: '/api/groups', headers: asUser(session), payload: { name: 'Still works' } })).statusCode).toBe(201)
   })
 })
 

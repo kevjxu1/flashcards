@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { Kysely } from 'kysely'
+import type { Kysely, KyselyPlugin, PluginTransformQueryArgs, PluginTransformResultArgs, QueryResult, RootOperationNode, UnknownRow } from 'kysely'
+import { InsertQueryNode } from 'kysely'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import type { Database } from '../../src/data/database.js'
 import { ensureUser, migrateDatabase } from '../../src/data/database.js'
@@ -89,5 +90,65 @@ export function describeRepository(name: string, open: () => Promise<RepositoryF
       expect(await timed.getDeck('owner', deck.id)).toBeUndefined()
       expect(await fixture.db.selectFrom('cards').select('id').where('deck_id', '=', deck.id).execute()).toEqual([])
     })
+
+    test('imports a deck with all its cards in file order, even when the clock does not move', async () => {
+      await ensureUser(fixture.db, 'owner')
+      const group = await repo().createGroup('owner', 'Group')
+      const times = [Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 1, 0, 0, 0, 1)]
+      const timed = createRepository(fixture.db, () => new Date(times.shift() ?? 0))
+      const cards = Array.from({ length: 250 }, (_, index) => ({ front: `Front ${index}`, back: `Back ${index} ${text.back}` }))
+
+      const deck = await timed.importDeck('owner', group.id, 'Imported', cards)
+      expect(deck).toEqual({ id: expect.any(String), groupId: group.id, name: 'Imported' })
+      expect(await timed.listDecks('owner', group.id)).toEqual([deck])
+
+      const added = await timed.addCard('owner', deck!.id, { front: 'Added later', back: 'x' })
+      const stored = (await timed.getDeck('owner', deck!.id))!.cards
+      expect(stored.slice(0, 250).map(({ front, back }) => ({ front, back }))).toEqual(cards)
+      expect(stored.at(-1)).toEqual(added)
+      const stamps = stored.map((card) => card.createdAt)
+      expect(new Set(stamps).size).toBe(251)
+      expect(stamps.at(-2)).toBe('2026-01-01T00:00:00.000Z')
+
+      const empty = await timed.importDeck('owner', group.id, 'Empty', [])
+      expect((await timed.getDeck('owner', empty!.id))?.cards).toEqual([])
+    })
+
+    test('does not import into a group that belongs to someone else', async () => {
+      const mine = await repo().upsertGoogleUser({ sub: 'mine', email: 'm@example.com', name: 'M' })
+      const theirs = await repo().upsertGoogleUser({ sub: 'theirs', email: 't@example.com', name: 'T' })
+      const group = await repo().createGroup(theirs, 'Private')
+
+      expect(await repo().importDeck(mine, group.id, 'Intruder', [text])).toBeUndefined()
+      expect(await repo().importDeck(mine, randomUUID(), 'Nowhere', [text])).toBeUndefined()
+      expect(await repo().listDecks(theirs, group.id)).toEqual([])
+      expect(await fixture.db.selectFrom('cards').select('id').execute()).toEqual([])
+    })
+
+    test('leaves no deck and no cards behind when an import fails part way', async () => {
+      await ensureUser(fixture.db, 'owner')
+      const group = await repo().createGroup('owner', 'Group')
+      const failing = createRepository(fixture.db.withPlugin(failOnCardInsert(2)), clock)
+      const cards = Array.from({ length: 250 }, (_, index) => ({ front: `F${index}`, back: `B${index}` }))
+
+      await expect(failing.importDeck('owner', group.id, 'Doomed', cards)).rejects.toThrow('injected failure')
+      expect(await repo().listDecks('owner', group.id)).toEqual([])
+      expect(await fixture.db.selectFrom('decks').select('id').execute()).toEqual([])
+      expect(await fixture.db.selectFrom('cards').select('id').execute()).toEqual([])
+    })
   })
+}
+
+// Makes the nth insert into the cards table fail, after earlier batches have already been written.
+function failOnCardInsert(nth: number): KyselyPlugin {
+  let seen = 0
+  return {
+    transformQuery({ node }: PluginTransformQueryArgs): RootOperationNode {
+      if (InsertQueryNode.is(node) && node.into?.table.identifier.name === 'cards' && ++seen === nth) {
+        throw new Error('injected failure')
+      }
+      return node
+    },
+    transformResult: async ({ result }: PluginTransformResultArgs): Promise<QueryResult<UnknownRow>> => result,
+  }
 }

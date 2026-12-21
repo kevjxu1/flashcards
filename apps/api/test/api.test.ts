@@ -148,6 +148,98 @@ test('does not expose or mutate groups, decks, or cards belonging to another own
   expect(await repo.getDeck(other, deck.id)).toEqual({ ...deck, cards: [card] })
 })
 
+test('exports a deck as a download and imports it back with the same text, in the same order', async () => {
+  const { app } = getFixture()
+  const { group, listUrl, deck } = await createDeckThroughApi()
+  const cards = [
+    { front: 'Xin ch\u00e0o', back: 'Hello' },
+    { front: '\u4f60\u597d\n  indented', back: '\ud83d\udc4b' },
+    { front: 'Third', back: 'Third back' },
+  ]
+  for (const card of cards) {
+    expect((await app.inject({ method: 'POST', url: `/api/decks/${deck.id}/cards`, payload: card })).statusCode).toBe(201)
+  }
+
+  const exported = await app.inject(`/api/decks/${deck.id}/export`)
+  expect(exported.statusCode).toBe(200)
+  expect(exported.headers['content-type']).toBe('application/json; charset=utf-8')
+  expect(exported.headers['content-disposition']).toBe('attachment; filename="deck.flashcards.json"')
+  expect(JSON.parse(exported.body)).toEqual({ format: 'flashcards-deck', version: 1, name: 'Greetings', cards })
+
+  const imported = await app.inject({
+    method: 'POST',
+    url: `/api/groups/${group.id}/import`,
+    headers: { 'content-type': 'application/json' },
+    payload: exported.body,
+  })
+  expect(imported.statusCode).toBe(201)
+  const copy = imported.json<DeckSummary>()
+  expect(copy).toEqual({ id: expect.any(String), groupId: group.id, name: 'Greetings' })
+  expect(copy.id).not.toBe(deck.id)
+  expect((await app.inject(listUrl)).json<DeckSummary[]>()).toHaveLength(2)
+  const copied = (await app.inject(`/api/decks/${copy.id}`)).json<Deck>()
+  expect(copied.cards.map(({ front, back }) => ({ front, back }))).toEqual(cards)
+  expect((await app.inject(`/api/decks/${deck.id}`)).json<Deck>().cards).toHaveLength(3)
+})
+
+test('imports a file larger than an ordinary request but refuses one over 5 MiB', async () => {
+  const { app } = getFixture()
+  const { group, listUrl } = await createDeckThroughApi()
+  const url = `/api/groups/${group.id}/import`
+  const file = (cards: object[]) => ({ format: 'flashcards-deck', version: 1, name: 'Big', cards })
+  const card = { front: 'f'.repeat(1_000), back: 'b'.repeat(1_000) }
+
+  const big = await app.inject({ method: 'POST', url, payload: file(Array.from({ length: 2_000 }, () => card)) })
+  expect(big.statusCode).toBe(201)
+  expect((await app.inject(`/api/decks/${big.json<DeckSummary>().id}`)).json<Deck>().cards).toHaveLength(2_000)
+
+  const tooLarge = await app.inject({ method: 'POST', url, payload: file([{ front: 'f'.repeat(5 * 1024 * 1024), back: 'b' }]) })
+  expect(tooLarge.statusCode).toBe(413)
+  expect(tooLarge.json()).toEqual({ error: 'Request is too large.' })
+  // Only "Greetings" and the big deck exist; the refused upload created nothing.
+  expect((await app.inject(listUrl)).json<DeckSummary[]>()).toHaveLength(2)
+})
+
+test('rejects an invalid deck file with a clear message and saves nothing', async () => {
+  const { app, db } = getFixture()
+  const { group, listUrl, deck } = await createDeckThroughApi()
+  const url = `/api/groups/${group.id}/import`
+  const valid = { format: 'flashcards-deck', version: 1, name: 'Deck', cards: [{ front: 'ok', back: 'ok' }] }
+  const cases: [unknown, string][] = [
+    [{ format: 'other' }, 'This is not a Flashcards deck file.'],
+    [['not', 'an', 'object'], 'This is not a Flashcards deck file.'],
+    [{ ...valid, version: 2 }, 'This file was made by a newer version of Flashcards and cannot be imported.'],
+    [{ ...valid, cards: [...valid.cards, { front: 'x', back: ' ' }] }, 'Card 2: the back is empty.'],
+  ]
+  for (const [payload, error] of cases) {
+    const response = await app.inject({ method: 'POST', url, payload: payload as object })
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toEqual({ error })
+  }
+  const malformed = await app.inject({ method: 'POST', url, headers: { 'content-type': 'application/json' }, payload: '{"format":' })
+  expect(malformed.statusCode).toBe(400)
+
+  expect((await app.inject(listUrl)).json()).toEqual([deck])
+  expect(await db.selectFrom('cards').select('id').execute()).toEqual([])
+})
+
+test('does not export or import into decks and groups belonging to another owner', async () => {
+  const { db, repo, app } = getFixture()
+  const other = 'other-user'
+  await ensureUser(db, other)
+  const group = await repo.createGroup(other, 'Private group')
+  const deck = (await repo.createDeck(other, group.id, 'Private deck'))!
+  const file = { format: 'flashcards-deck', version: 1, name: 'Intruder', cards: [cardText] }
+
+  expect((await app.inject(`/api/decks/${deck.id}/export`)).statusCode).toBe(404)
+  expect((await app.inject(`/api/decks/${randomUUID()}/export`)).statusCode).toBe(404)
+  expect((await app.inject({ method: 'POST', url: `/api/groups/${group.id}/import`, payload: file })).statusCode).toBe(404)
+  expect((await app.inject({ method: 'POST', url: `/api/groups/${randomUUID()}/import`, payload: file })).statusCode).toBe(404)
+  expect((await app.inject({ method: 'POST', url: '/api/groups/not-an-id/import', payload: file })).statusCode).toBe(400)
+  expect(await repo.listDecks(other, group.id)).toEqual([deck])
+  expect(await db.selectFrom('cards').select('id').execute()).toEqual([])
+})
+
 test('rejects malformed input, client-selected identity and non-local browser access', async () => {
   const { app } = getFixture()
   const { deck } = await createDeckThroughApi()

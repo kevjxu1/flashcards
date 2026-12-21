@@ -1,3 +1,4 @@
+import { readFile, writeFile } from 'node:fs/promises'
 import type { Deck, DeckSummary, Group } from '@flashcards/contracts'
 import { expect, test } from '@playwright/test'
 
@@ -181,4 +182,69 @@ test('manages a deck and studies a browser-only snapshot', async ({ page, reques
     expect((await request.get(deckUrl)).status()).toBe(404)
     expect(browserErrors).toEqual([])
   })
+})
+
+test('exports a deck to a file, imports it back with the same text, and rejects bad files', async ({ page, request }, testInfo) => {
+  const groupName = 'Import and export'
+  const deckName = 'Phrases'
+  const cards = [
+    { front: 'Xin ch\u00e0o', back: 'Hello\nA greeting' },
+    { front: '\u4f60\u597d', back: '\ud83d\udc4b' },
+    { front: 'Third', back: 'Back of third' },
+  ]
+  const editor = page.getByRole('region', { name: 'Deck editor' })
+  const deckButtons = page.getByRole('button', { name: deckName, exact: true })
+  const importField = page.getByLabel('Import a deck from a file')
+  const browserErrors: string[] = []
+  page.on('pageerror', (error) => browserErrors.push(error.message))
+
+  await page.goto('/')
+  await page.getByLabel('Group name').fill(groupName)
+  await page.getByRole('button', { name: 'Create group' }).click()
+  await page.getByLabel('Deck name').fill(deckName)
+  await page.getByRole('button', { name: 'Create deck' }).click()
+  await expect(editor.getByRole('heading', { name: deckName })).toBeVisible()
+  for (const card of cards) {
+    await editor.getByRole('button', { name: 'Add card' }).click()
+    await editor.getByLabel('Front content').fill(card.front)
+    await editor.getByLabel('Back content').fill(card.back)
+    await editor.getByRole('button', { name: 'Save card' }).click()
+    await expect(editor.getByRole('listitem').filter({ hasText: card.front })).toBeVisible()
+  }
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    editor.getByRole('button', { name: 'Export deck' }).click(),
+  ])
+  expect(download.suggestedFilename()).toBe(`${deckName}.flashcards.json`)
+  const filePath = testInfo.outputPath('phrases.flashcards.json')
+  await download.saveAs(filePath)
+  expect(JSON.parse(await readFile(filePath, 'utf8'))).toEqual({ format: 'flashcards-deck', version: 1, name: deckName, cards })
+
+  await importField.setInputFiles(filePath)
+  await expect(page.getByText(`Imported "${deckName}".`)).toBeVisible()
+  await expect(deckButtons).toHaveCount(2)
+  await expect(editor.getByRole('listitem')).toHaveCount(3)
+
+  const groups: Group[] = await (await request.get('/api/groups')).json()
+  const groupId = groups.find((item) => item.name === groupName)?.id
+  const listUrl = `/api/groups/${groupId}/decks`
+  const decks: DeckSummary[] = await (await request.get(listUrl)).json()
+  expect(decks.map((deck) => deck.name)).toEqual([deckName, deckName])
+  for (const { id } of decks) {
+    const saved: Deck = await (await request.get(`/api/decks/${id}`)).json()
+    expect(saved.cards.map(({ front, back }) => ({ front, back }))).toEqual(cards)
+  }
+
+  const broken = testInfo.outputPath('broken.flashcards.json')
+  await writeFile(broken, JSON.stringify({ format: 'flashcards-deck', version: 1, name: 'Broken', cards: [cards[0], { front: '', back: 'x' }] }))
+  await importField.setInputFiles(broken)
+  await expect(page.getByRole('alert')).toHaveText('Card 2: the front is empty.')
+  const notJson = testInfo.outputPath('notes.json')
+  await writeFile(notJson, 'not json at all')
+  await importField.setInputFiles(notJson)
+  await expect(page.getByRole('alert')).toHaveText('That file is not valid JSON.')
+  await expect(page.getByRole('button', { name: 'Broken', exact: true })).toHaveCount(0)
+  expect(await (await request.get(listUrl)).json()).toHaveLength(2)
+  expect(browserErrors).toEqual([])
 })

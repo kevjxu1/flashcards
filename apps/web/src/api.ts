@@ -8,7 +8,7 @@ export function onSessionExpired(listener: () => void) {
   return () => { expiredListeners.delete(listener) }
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function send(path: string, options?: RequestInit): Promise<Response> {
   const response = await fetch(`/api${path}`, options)
   if (response.status === 401) {
     expiredListeners.forEach((listener) => listener())
@@ -19,6 +19,11 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     const message = body && typeof body === 'object' && 'error' in body ? body.error : undefined
     throw new Error(typeof message === 'string' ? message : 'The server could not complete the request.')
   }
+  return response
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await send(path, options)
   return response.status === 204 ? undefined as T : response.json()
 }
 
@@ -34,7 +39,10 @@ export const api = {
   decks: (groupId: string, signal: AbortSignal) => request<DeckSummary[]>(`/groups/${groupId}/decks`, { signal }),
   createDeck: (groupId: string, name: string) =>
     request<DeckSummary>(`/groups/${groupId}/decks`, json('POST', { name })),
+  importDeck: (groupId: string, file: object) =>
+    request<DeckSummary>(`/groups/${groupId}/import`, json('POST', file)),
   deck: (id: string, signal?: AbortSignal) => request<Deck>(`/decks/${id}`, { signal }),
+  exportDeck: async (id: string) => (await send(`/decks/${id}/export`)).blob(),
   deleteDeck: (id: string) => request<void>(`/decks/${id}`, { method: 'DELETE' }),
   createCard: (deckId: string, card: CardInput) => request<Card>(`/decks/${deckId}/cards`, json('POST', card)),
   updateCard: (deckId: string, id: string, card: CardInput) =>

@@ -11,6 +11,7 @@ import type { GoogleAuth } from './auth/google.js'
 import { endSession, holdLogin, readSession, safeReturnTo, startSession, takeLogin } from './auth/session.js'
 import type { HostedConfig } from './config.js'
 import type { FlashcardRepository } from './data/repository.js'
+import { limits, parseDeckFile, toDeckFile } from './deckFile.js'
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -30,8 +31,8 @@ const objectSchema = (properties: Record<string, object>) => ({
   required: Object.keys(properties),
   additionalProperties: false,
 })
-const nameBody = objectSchema({ name: textSchema(120) })
-const cardBody = objectSchema({ front: textSchema(10_000), back: textSchema(10_000) })
+const nameBody = objectSchema({ name: textSchema(limits.name) })
+const cardBody = objectSchema({ front: textSchema(limits.cardSide), back: textSchema(limits.cardSide) })
 const groupParams = objectSchema({ groupId: idSchema })
 const deckParams = objectSchema({ deckId: idSchema })
 const cardParams = objectSchema({ deckId: idSchema, cardId: idSchema })
@@ -59,6 +60,8 @@ const probes = new Set(['/api/health', '/api/ready'])
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS'])
 const publicRoute = { public: true }
 const authRateLimit = { max: 20, timeWindow: '1 minute' }
+// Each import can write a whole deck, so it is limited much more tightly than ordinary requests.
+const importRateLimit = { max: 10, timeWindow: '1 minute' }
 
 const notFound = (reply: FastifyReply) => reply.code(404).send({ error: 'Not found.' })
 const pathOf = (request: FastifyRequest) => request.url.split('?', 1)[0] ?? ''
@@ -157,12 +160,17 @@ export function createApp(repo: FlashcardRepository, options: AppOptions) {
   })
 
   // Routes are defined once the plugins above have loaded; rate limiting only reaches routes defined after it.
-  fastify.after(() => defineRoutes(fastify, repo, hosted))
+  fastify.after(() => defineRoutes(fastify, repo, hosted, resolveOwner))
 
   return fastify
 }
 
-function defineRoutes(fastify: FastifyInstance, repo: FlashcardRepository, hosted: HostedAppOptions | undefined) {
+function defineRoutes(
+  fastify: FastifyInstance,
+  repo: FlashcardRepository,
+  hosted: HostedAppOptions | undefined,
+  resolveOwner: (request: FastifyRequest) => Promise<string | undefined>,
+) {
   fastify.get('/api/health', { config: { ...publicRoute, rateLimit: false } }, async () => ({ status: 'ok' }))
   fastify.get('/api/ready', { config: { ...publicRoute, rateLimit: false } }, async (_request, reply) => {
     try {
@@ -243,6 +251,30 @@ function defineRoutes(fastify: FastifyInstance, repo: FlashcardRepository, hoste
   fastify.get<{ Params: { deckId: string } }>('/api/decks/:deckId',
     { schema: { params: deckParams } }, async (request, reply) =>
       await repo.getDeck(request.ownerId, request.params.deckId) ?? notFound(reply),
+  )
+  fastify.post<{ Params: { groupId: string }; Body: unknown }>('/api/groups/:groupId/import', {
+    schema: { params: groupParams },
+    bodyLimit: limits.importBytes,
+    config: { rateLimit: importRateLimit },
+    // The general sign-in check runs after the body is read, so this route checks first and a
+    // signed-out caller cannot make the server read a large upload.
+    onRequest: async (request, reply) => {
+      if (!await resolveOwner(request)) return reply.code(401).send({ error: 'Sign in required.' })
+    },
+  }, async (request, reply) => {
+    const file = parseDeckFile(request.body)
+    if (!file.ok) return reply.code(400).send({ error: file.error })
+    const deck = await repo.importDeck(request.ownerId, request.params.groupId, file.name, file.cards)
+    return deck ? reply.code(201).send(deck) : notFound(reply)
+  })
+  fastify.get<{ Params: { deckId: string } }>('/api/decks/:deckId/export',
+    { schema: { params: deckParams } }, async (request, reply) => {
+      const deck = await repo.getDeck(request.ownerId, request.params.deckId)
+      if (!deck) return notFound(reply)
+      return reply.type('application/json; charset=utf-8')
+        .header('Content-Disposition', 'attachment; filename="deck.flashcards.json"')
+        .send(JSON.stringify(toDeckFile(deck.name, deck.cards), null, 2))
+    },
   )
   fastify.delete<{ Params: { deckId: string } }>('/api/decks/:deckId',
     { schema: { params: deckParams } }, async (request, reply) =>

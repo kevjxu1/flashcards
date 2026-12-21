@@ -6,6 +6,10 @@ import type { Database } from './database.js'
 
 export type FlashcardRepository = ReturnType<typeof createRepository>
 
+// Keeps each insert well under the parameter limits of SQLite and PostgreSQL (5 parameters per card).
+const importBatchSize = 100
+
+
 export interface GoogleProfile {
   sub: string
   email: string
@@ -17,6 +21,15 @@ export function createRepository(db: Kysely<Database>, now: () => Date = () => n
     db.selectFrom('deck_groups').select('id').where('owner_id', '=', ownerId)
   const ownedDecks = (ownerId: string) =>
     db.selectFrom('decks').select('id').where('group_id', 'in', ownedGroups(ownerId))
+  // Takes the connection so an import can run it inside its transaction.
+  const insertDeck = (conn: Kysely<Database>, ownerId: string, groupId: string, name: string) => {
+    const id = randomUUID()
+    return conn.insertInto('decks').columns(['id', 'group_id', 'name'])
+      .expression((eb) => eb.selectFrom('deck_groups')
+        .select([eb.val(id).as('id'), 'deck_groups.id as group_id', eb.val(name).as('name')])
+        .where('id', '=', groupId).where('owner_id', '=', ownerId))
+      .returning(['id', 'group_id as groupId', 'name']).executeTakeFirst()
+  }
 
   return {
     async ping(): Promise<void> {
@@ -62,12 +75,28 @@ export function createRepository(db: Kysely<Database>, now: () => Date = () => n
     },
 
     createDeck(ownerId: string, groupId: string, name: string): Promise<DeckSummary | undefined> {
-      const id = randomUUID()
-      return db.insertInto('decks').columns(['id', 'group_id', 'name'])
-        .expression((eb) => eb.selectFrom('deck_groups')
-          .select([eb.val(id).as('id'), 'deck_groups.id as group_id', eb.val(name).as('name')])
-          .where('id', '=', groupId).where('owner_id', '=', ownerId))
-        .returning(['id', 'group_id as groupId', 'name']).executeTakeFirst()
+      return insertDeck(db, ownerId, groupId, name)
+    },
+
+    // Saves the deck and every card in one transaction, so a failure part way leaves nothing behind.
+    importDeck(ownerId: string, groupId: string, name: string, cards: readonly CardInput[]): Promise<DeckSummary | undefined> {
+      // Cards are listed by createdAt, so each needs its own time. The last card gets "now".
+      const last = now().getTime()
+      return db.transaction().execute(async (trx) => {
+        const deck = await insertDeck(trx, ownerId, groupId, name)
+        if (!deck) return undefined
+        for (let start = 0; start < cards.length; start += importBatchSize) {
+          const rows = cards.slice(start, start + importBatchSize).map(({ front, back }, offset) => ({
+            id: randomUUID(),
+            deck_id: deck.id,
+            created_at: new Date(last - (cards.length - 1 - (start + offset))).toISOString(),
+            front,
+            back,
+          }))
+          await trx.insertInto('cards').values(rows).execute()
+        }
+        return deck
+      })
     },
 
     async getDeck(ownerId: string, deckId: string): Promise<Deck | undefined> {

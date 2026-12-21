@@ -30,6 +30,21 @@ Open **http://127.0.0.1:5173**. Vite proxies API requests to `127.0.0.1:3000`, a
 
 Create a deck group, create a deck, and add cards. **Study deck** loads a fresh snapshot in creation order. Draw cards and flip them, or shuffle the cards not yet drawn, without contacting the API. A drawn card shows its front first, or its back first when **Show back first** is ticked (the option affects only cards drawn afterwards), and **Flip card** turns it over as many times as you like. **Shuffle remaining** is disabled once the remaining cards have been shuffled in the current pass. **Restart pass** repeats the previous order, including any shuffle, as a new pass and turns **Shuffle remaining** back on; exiting or refreshing ends the session and the next one starts front-first.
 
+## Export and import a deck
+
+**Export deck**, in the deck editor, downloads the deck as `<deck name>.flashcards.json`: UTF-8 JSON with the deck name and both sides of every card, in deck order.
+
+```json
+{
+  "format": "flashcards-deck",
+  "version": 1,
+  "name": "Greetings",
+  "cards": [{ "front": "Xin chào", "back": "Hello" }]
+}
+```
+
+**Import a deck from a file**, under **Create deck** in the open group, adds the file as a new deck in that group and opens it. It never changes an existing deck, so importing the same file twice gives two decks with the same name. The deck and all its cards are saved together or not at all: a file is refused, with the reason shown, if it is not a deck file of version 1, is over 5 MB, has more than 2,000 cards, or has a name or card side that is blank or too long (names up to 120 characters, card sides up to 10,000). Extra fields in the file are ignored. Imports are limited to 10 per minute.
+
 ## Configuration
 
 Settings are environment variables. The server prints every missing or invalid variable by name and exits; it never prints their values.

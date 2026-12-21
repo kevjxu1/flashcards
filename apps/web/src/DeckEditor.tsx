@@ -2,6 +2,7 @@ import { useCallback, useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Card, CardInput, Deck } from '@flashcards/contracts'
 import { api } from './api'
+import { deckFileName, saveFile } from './deckFile'
 import { useAction, useResource } from './hooks'
 import { StudySession } from './StudySession'
 
@@ -76,6 +77,10 @@ export function DeckEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
           <button disabled={action.busy || !!form}
             onClick={() => void action.run(async () => setStudyDeck(await api.deck(id)))}>
             Study deck
+          </button>
+          <button className="secondary" disabled={action.busy}
+            onClick={() => void action.run(async () => saveFile(await api.exportDeck(id), deckFileName(name)))}>
+            Export deck
           </button>
           <button className="danger" disabled={action.busy} onClick={() => {
             if (!window.confirm(`Delete "${name}" and all its cards?`)) return

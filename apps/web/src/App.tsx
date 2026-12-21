@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
-import type { Group, SessionInfo } from '@flashcards/contracts'
+import type { ChangeEvent, FormEvent, ReactNode } from 'react'
+import type { DeckSummary, Group, SessionInfo } from '@flashcards/contracts'
 import { api, onSessionExpired } from './api'
+import { readDeckFile } from './deckFile'
 import { DeckEditor } from './DeckEditor'
 import { useAction, useResource } from './hooks'
 
@@ -27,6 +28,36 @@ function NameForm({ item, onCreate }: { item: 'group' | 'deck'; onCreate: (name:
 
 const byName = (a: { name: string; id: string }, b: { name: string; id: string }) =>
   a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+
+// Imports a deck file into the group shown above it. Anything wrong with the file is reported and nothing is saved.
+function ImportDeck({ groupId, onImported }: { groupId: string; onImported: (deck: DeckSummary) => void }) {
+  const fieldId = useId()
+  const action = useAction()
+  const [notice, setNotice] = useState<string>()
+  async function choose(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    if (!file) return
+    setNotice(undefined)
+    await action.run(async () => {
+      const deck = await api.importDeck(groupId, await readDeckFile(file))
+      onImported(deck)
+      setNotice(`Imported "${deck.name}".`)
+    })
+    // Lets the same file be chosen again, for example after fixing it.
+    input.value = ''
+  }
+  return (
+    <div className="name-form">
+      <label htmlFor={fieldId}>Import a deck from a file</label>
+      <input id={fieldId} type="file" accept=".json,application/json" disabled={action.busy}
+        onChange={(event) => void choose(event)} />
+      {action.busy && <p role="status">Importing...</p>}
+      {notice && <p role="status">{notice}</p>}
+      {action.error && <p className="error" role="alert">{action.error}</p>}
+    </div>
+  )
+}
 
 function SelectionList<T extends Group>({ items, selected, label, onSelect }: {
   items: readonly T[]
@@ -80,6 +111,10 @@ function GroupWorkspace({ group }: { group: Group }) {
               const created = await api.createDeck(group.id, name)
               decks.update((current) => [...current, created])
               setDeckId(created.id)
+            }} />
+            <ImportDeck groupId={group.id} onImported={(imported) => {
+              decks.update((current) => [...current, imported])
+              setDeckId(imported.id)
             }} />
           </>
         )}
