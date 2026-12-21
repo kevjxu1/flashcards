@@ -69,7 +69,7 @@ Skip Blob Storage, Redis, and Kubernetes for the MVP. JSON files can pass throug
 
 Build deck management and the complete study loop first. Include Google sign-in before the first cloud release, then add file round-tripping.
 
-- Verify that no card repeats within a pass, studying leaves the saved deck unchanged, a card can be flipped any number of times (including the last card), Show back first affects only later draws, and Shuffle remaining is disabled while every remaining card is already shuffled.
+- Verify that no card repeats within a pass, studying leaves the saved deck unchanged, a card can be flipped any number of times (including the last card), Show back first affects only later draws, and Shuffle remaining is disabled once the remaining cards are shuffled in the current pass and turns back on at each Restart pass.
 - Verify that users cannot access each other's decks and that deleting a deck removes its cards.
 - Verify that export and re-import preserve Unicode text, and that failed imports leave no partial deck.
 - Verify the 7-day compression and 30-day deletion boundaries, that a failed archive leaves the original intact, that the job catches up after a missed run, and that logs survive redeployment without collisions between replicas.

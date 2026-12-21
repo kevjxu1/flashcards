@@ -122,7 +122,17 @@ test('manages a deck and studies a browser-only snapshot', async ({ page, reques
       await study.getByRole('button', { name: 'Restart pass' }).click()
       expect(await studyPass(expectedBacks)).toEqual(played)
 
-      // The replayed pass starts with one card that was drawn before the shuffle, so it can be shuffled again.
+      // Restarting always turns shuffling back on for the new pass.
+      await study.getByRole('button', { name: 'Restart pass' }).click()
+      await expect(shuffle).toBeEnabled()
+
+      // Shuffle before drawing anything, play the whole pass, and restart: shuffling is available again.
+      await shuffle.click()
+      await expect(shuffle).toBeDisabled()
+      await expect(study.getByText('Remaining cards are already shuffled')).toBeVisible()
+      const reshuffled = await studyPass(expectedBacks)
+      expect(new Set(reshuffled)).toEqual(fronts)
+      await expect(study.getByText('Pass complete', { exact: false })).toBeVisible()
       await study.getByRole('button', { name: 'Restart pass' }).click()
       await expect(shuffle).toBeEnabled()
 
@@ -130,16 +140,16 @@ test('manages a deck and studies a browser-only snapshot', async ({ page, reques
       await backFirst.check()
       await draw.click()
       await expect(study.getByText('Back', { exact: true })).toBeVisible()
-      await expect(back).toHaveText(expectedBacks.get(played[0] ?? '') ?? 'unexpected card')
+      await expect(back).toHaveText(expectedBacks.get(reshuffled[0] ?? '') ?? 'unexpected card')
       await backFirst.uncheck()
       await expect(study.getByText('Back', { exact: true })).toBeVisible()
-      await expect(back).toHaveText(expectedBacks.get(played[0] ?? '') ?? 'unexpected card')
+      await expect(back).toHaveText(expectedBacks.get(reshuffled[0] ?? '') ?? 'unexpected card')
       await flip.click()
       await expect(study.getByText('Front', { exact: true })).toBeVisible()
-      await expect(back).toHaveText(played[0] ?? '')
+      await expect(back).toHaveText(reshuffled[0] ?? '')
       await draw.click()
       await expect(study.getByText('Front', { exact: true })).toBeVisible()
-      await expect(back).toHaveText(played[1] ?? '')
+      await expect(back).toHaveText(reshuffled[1] ?? '')
       await backFirst.check()
       expect(apiRequests).toEqual([])
     } finally {

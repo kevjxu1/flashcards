@@ -10,8 +10,8 @@ export interface StudyState {
   face: Face
   // The side a newly drawn card shows first.
   startFace: Face
-  // Position in `order` from which the cards were last shuffled together, if they ever were.
-  shuffledFrom: number | undefined
+  // True once the remaining cards have been shuffled in this pass. Starting or restarting a pass clears it.
+  shuffled: boolean
 }
 
 function startPass(order: readonly Card[], previous?: StudyState): StudyState {
@@ -21,7 +21,7 @@ function startPass(order: readonly Card[], previous?: StudyState): StudyState {
     drawn: undefined,
     face: 'front',
     startFace: previous?.startFace ?? 'front',
-    shuffledFrom: previous?.shuffledFrom,
+    shuffled: false,
   }
 }
 
@@ -50,7 +50,8 @@ export function beginStudy(cards: readonly Card[]) {
   return startPass(cards.map((card) => ({ ...card })).sort(byCreation))
 }
 
-// Replays the pass as it was played, including any mid-pass shuffle. The show-back-first choice carries over.
+// Replays the pass as it was played, including any earlier shuffle, as a new pass that can be shuffled again.
+// The show-back-first choice carries over.
 export function restartPass(state: StudyState) {
   return startPass(state.order, state)
 }
@@ -59,9 +60,9 @@ export function setStartFace(state: StudyState, startFace: Face): StudyState {
   return state.startFace === startFace ? state : { ...state, startFace }
 }
 
-// True when every card still to be drawn already sits in a stretch of the order that was shuffled together.
+// True when the cards still to be drawn were already shuffled in this pass.
 export function remainingShuffled(state: StudyState) {
-  return state.shuffledFrom !== undefined && drawnCount(state) >= state.shuffledFrom
+  return state.shuffled
 }
 
 // Shuffles only the cards not yet drawn; drawn cards stay first in the pass order. Does nothing when fewer than
@@ -70,7 +71,7 @@ export function shuffleRemaining(state: StudyState, random: () => number = Math.
   if (state.remaining.length < 2 || remainingShuffled(state)) return state
   const drawn = drawnCount(state)
   const remaining = shuffle(state.remaining, random)
-  return { ...state, order: [...state.order.slice(0, drawn), ...remaining], remaining, shuffledFrom: drawn }
+  return { ...state, order: [...state.order.slice(0, drawn), ...remaining], remaining, shuffled: true }
 }
 
 export function draw(state: StudyState): StudyState {

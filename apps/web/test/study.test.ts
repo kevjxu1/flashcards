@@ -111,31 +111,39 @@ test('restarts in the previous order, including a mid-pass shuffle', () => {
   expect(ids(restartPass(shuffledPass).remaining)).toEqual(['a', 'c', 'd', 'b'])
 })
 
-test('after a shuffle before any draw, the replayed pass stays shuffled and the shuffle stays refused', () => {
+test('restarting turns the shuffle back on, even when the whole pass was shuffled before any draw', () => {
   const shuffledAtStart = shuffleRemaining(beginStudy(unordered), firstPick)
-  const restarted = restartPass(drawAll(shuffledAtStart).state)
-  expect(ids(restarted.remaining)).toEqual(['b', 'c', 'd', 'a'])
-  expect(remainingShuffled(restarted)).toBe(true)
-  expect(shuffleRemaining(restarted, () => 0.99)).toBe(restarted)
-})
-
-test('after a mid-pass shuffle, a restarted pass can be shuffled again until it passes the shuffled stretch', () => {
-  const midPass = shuffleRemaining(draw(draw(beginStudy(unordered))), firstPick)
-  expect(ids(midPass.order)).toEqual(['a', 'b', 'd', 'c'])
-  const finished = drawAll(midPass).state
+  const finished = drawAll(shuffledAtStart).state
   expect(remainingShuffled(finished)).toBe(true)
 
-  const replay = restartPass(finished)
+  const restarted = restartPass(finished)
+  expect(ids(restarted.remaining)).toEqual(['b', 'c', 'd', 'a'])
+  expect(remainingShuffled(restarted)).toBe(false)
+
+  const reshuffled = shuffleRemaining(restarted, firstPick)
+  expect(ids(reshuffled.order)).toEqual(['c', 'd', 'a', 'b'])
+  expect(remainingShuffled(reshuffled)).toBe(true)
+})
+
+test('restarting turns the shuffle back on after a mid-pass shuffle too', () => {
+  const midPass = shuffleRemaining(draw(draw(beginStudy(unordered))), firstPick)
+  expect(ids(midPass.order)).toEqual(['a', 'b', 'd', 'c'])
+  const replay = restartPass(drawAll(midPass).state)
   expect(ids(replay.remaining)).toEqual(['a', 'b', 'd', 'c'])
   expect(remainingShuffled(replay)).toBe(false)
+})
 
-  const reshuffled = shuffleRemaining(replay, firstPick)
-  expect(ids(reshuffled.order)).toEqual(['b', 'd', 'c', 'a'])
-  expect(remainingShuffled(reshuffled)).toBe(true)
+test('within a pass drawing alone never disables the shuffle, which can then be used once until the next restart', () => {
+  const replay = restartPass(drawAll(shuffleRemaining(beginStudy(unordered), firstPick)).state)
+  const drawnTwo = draw(draw(replay))
+  expect(remainingShuffled(drawnTwo)).toBe(false)
 
-  const pastTheShuffledStart = draw(draw(replay))
-  expect(remainingShuffled(pastTheShuffledStart)).toBe(true)
-  expect(shuffleRemaining(pastTheShuffledStart, () => 0.99)).toBe(pastTheShuffledStart)
+  const shuffledAgain = shuffleRemaining(drawnTwo, firstPick)
+  expect(shuffledAgain).not.toBe(drawnTwo)
+  expect(remainingShuffled(shuffledAgain)).toBe(true)
+  expect(shuffleRemaining(shuffledAgain, () => 0.99)).toBe(shuffledAgain)
+
+  expect(remainingShuffled(restartPass(drawAll(shuffledAgain).state))).toBe(false)
 })
 
 test('restarting keeps the show-back-first choice', () => {
