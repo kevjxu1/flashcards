@@ -43,7 +43,18 @@ Create a deck group, create a deck, and add cards. **Study deck** loads a fresh 
 }
 ```
 
-**Import a deck from a file**, under **Create deck** in the open group, adds the file as a new deck in that group and opens it. It never changes an existing deck, so importing the same file twice gives two decks with the same name. The deck and all its cards are saved together or not at all: a file is refused, with the reason shown, if it is not a deck file of version 1, is over 5 MB, has more than 2,000 cards, or has a name or card side that is blank or too long (names up to 120 characters, card sides up to 10,000). Extra fields in the file are ignored. Imports are limited to 10 per minute.
+**Import a deck from a file**, under **Create deck** in the open group, adds the file as a new deck in that group and opens it. It never changes an existing deck, so importing the same file twice gives two decks with the same name. The deck and all its cards are saved together or not at all: a file is refused, with the reason shown, if it is not a deck file of version 1, is over 5 MB, breaks one of the limits below, or has a blank name or card side. Extra fields in the file are ignored. Imports are limited to 10 per minute.
+
+## Limits
+
+| Limit | Maximum |
+| --- | ---: |
+| Decks per user, across all groups | 1,000 |
+| Cards per deck | 200 |
+| Characters per card side | 500 |
+| Characters in a group or deck name | 120 |
+
+The server enforces these and the app shows the reason when it refuses something. An emoji counts as one character. Data saved before a limit existed is kept: it can still be studied, exported and deleted, but nothing can be added past a limit, and editing a long card means shortening both sides. An exported deck that is over a limit cannot be imported again.
 
 ## Configuration
 

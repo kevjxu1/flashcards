@@ -1,11 +1,5 @@
 import type { CardInput, DeckFile } from '@flashcards/contracts'
-
-export const limits = {
-  name: 120,
-  cardSide: 10_000,
-  importCards: 2_000,
-  importBytes: 5 * 1024 * 1024,
-} as const
+import { limits } from './limits.js'
 
 const format = 'flashcards-deck'
 const version = 1
@@ -41,8 +35,8 @@ export function parseDeckFile(value: unknown): ParsedDeckFile {
   const nameProblem = textProblem(value.name, limits.name)
   if (nameProblem) return fail(`The deck name ${nameProblem}.`)
   if (!Array.isArray(value.cards)) return fail('The file has no list of cards.')
-  if (value.cards.length > limits.importCards) {
-    return fail(`The file has too many cards (the limit is ${limits.importCards.toLocaleString('en-US')}).`)
+  if (value.cards.length > limits.cardsPerDeck) {
+    return fail(`The file has too many cards (the limit is ${limits.cardsPerDeck}).`)
   }
 
   const cards: CardInput[] = []

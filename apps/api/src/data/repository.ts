@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Card, CardInput, Deck, DeckSummary, Group } from '@flashcards/contracts'
 import type { Kysely } from 'kysely'
 import { sql } from 'kysely'
+import { cardQuotaMessage, deckQuotaMessage, limits, QuotaError } from '../limits.js'
 import type { Database } from './database.js'
 
 export type FlashcardRepository = ReturnType<typeof createRepository>
@@ -29,6 +30,18 @@ export function createRepository(db: Kysely<Database>, now: () => Date = () => n
         .select([eb.val(id).as('id'), 'deck_groups.id as group_id', eb.val(name).as('name')])
         .where('id', '=', groupId).where('owner_id', '=', ownerId))
       .returning(['id', 'group_id as groupId', 'name']).executeTakeFirst()
+  }
+
+  // Quotas are counted under a lock, so two requests at the same moment cannot both take the last slot.
+  // A write that changes nothing locks the row on both SQLite and PostgreSQL until the transaction ends.
+  const insertDeckWithinQuota = async (trx: Kysely<Database>, ownerId: string, groupId: string, name: string) => {
+    await trx.updateTable('users').set((eb) => ({ name: eb.ref('name') })).where('id', '=', ownerId).execute()
+    const deck = await insertDeck(trx, ownerId, groupId, name)
+    if (!deck) return undefined
+    const { total } = await trx.selectFrom('decks').select((eb) => eb.fn.countAll().as('total'))
+      .where('group_id', 'in', ownedGroups(ownerId)).executeTakeFirstOrThrow()
+    if (Number(total) > limits.decksPerUser) throw new QuotaError(deckQuotaMessage)
+    return deck
   }
 
   return {
@@ -75,7 +88,7 @@ export function createRepository(db: Kysely<Database>, now: () => Date = () => n
     },
 
     createDeck(ownerId: string, groupId: string, name: string): Promise<DeckSummary | undefined> {
-      return insertDeck(db, ownerId, groupId, name)
+      return db.transaction().execute((trx) => insertDeckWithinQuota(trx, ownerId, groupId, name))
     },
 
     // Saves the deck and every card in one transaction, so a failure part way leaves nothing behind.
@@ -83,8 +96,9 @@ export function createRepository(db: Kysely<Database>, now: () => Date = () => n
       // Cards are listed by createdAt, so each needs its own time. The last card gets "now".
       const last = now().getTime()
       return db.transaction().execute(async (trx) => {
-        const deck = await insertDeck(trx, ownerId, groupId, name)
+        const deck = await insertDeckWithinQuota(trx, ownerId, groupId, name)
         if (!deck) return undefined
+        if (cards.length > limits.cardsPerDeck) throw new QuotaError(cardQuotaMessage)
         for (let start = 0; start < cards.length; start += importBatchSize) {
           const rows = cards.slice(start, start + importBatchSize).map(({ front, back }, offset) => ({
             id: randomUUID(),
@@ -123,17 +137,17 @@ export function createRepository(db: Kysely<Database>, now: () => Date = () => n
     addCard(ownerId: string, deckId: string, card: CardInput): Promise<Card | undefined> {
       const id = randomUUID()
       const createdAt = now().toISOString()
-      return db.insertInto('cards').columns(['id', 'deck_id', 'created_at', 'front', 'back'])
-        .expression((eb) => eb.selectFrom('decks')
-          .select([
-            eb.val(id).as('id'),
-            'decks.id as deck_id',
-            eb.val(createdAt).as('created_at'),
-            eb.val(card.front).as('front'),
-            eb.val(card.back).as('back'),
-          ])
-          .where('id', '=', deckId).where('group_id', 'in', ownedGroups(ownerId)))
-        .returning(['id', 'front', 'back', 'created_at as createdAt']).executeTakeFirst()
+      return db.transaction().execute(async (trx) => {
+        // Locks the deck for the count, and finds nothing when it is not the caller's.
+        const deck = await trx.updateTable('decks').set((eb) => ({ name: eb.ref('name') })).where('id', '=', deckId)
+          .where('group_id', 'in', ownedGroups(ownerId)).returning('id').executeTakeFirst()
+        if (!deck) return undefined
+        const { total } = await trx.selectFrom('cards').select((eb) => eb.fn.countAll().as('total'))
+          .where('deck_id', '=', deckId).executeTakeFirstOrThrow()
+        if (Number(total) >= limits.cardsPerDeck) throw new QuotaError(cardQuotaMessage)
+        return trx.insertInto('cards').values({ id, deck_id: deckId, created_at: createdAt, front: card.front, back: card.back })
+          .returning(['id', 'front', 'back', 'created_at as createdAt']).executeTakeFirstOrThrow()
+      })
     },
 
     updateCard(ownerId: string, deckId: string, cardId: string, card: CardInput): Promise<Card | undefined> {

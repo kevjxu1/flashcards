@@ -27,12 +27,12 @@ function CardForm({ card, busy, onSave, onCancel }: {
         <div>
           <label htmlFor={frontId}>Front content</label>
           <textarea id={frontId} value={front} onChange={(event) => setFront(event.target.value)}
-            rows={4} maxLength={10_000} required disabled={busy} />
+            rows={4} required disabled={busy} />
         </div>
         <div>
           <label htmlFor={backId}>Back content</label>
           <textarea id={backId} value={back} onChange={(event) => setBack(event.target.value)}
-            rows={4} maxLength={10_000} required disabled={busy} />
+            rows={4} required disabled={busy} />
         </div>
       </div>
       <div className="actions">

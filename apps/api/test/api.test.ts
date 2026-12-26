@@ -187,11 +187,14 @@ test('imports a file larger than an ordinary request but refuses one over 5 MiB'
   const { group, listUrl } = await createDeckThroughApi()
   const url = `/api/groups/${group.id}/import`
   const file = (cards: object[]) => ({ format: 'flashcards-deck', version: 1, name: 'Big', cards })
-  const card = { front: 'f'.repeat(1_000), back: 'b'.repeat(1_000) }
+  // A full-size deck in a script that takes three bytes a character is well over the 256 KiB general limit.
+  const card = { front: '\u4f60'.repeat(500), back: '\u597d'.repeat(500) }
+  const full = file(Array.from({ length: 200 }, () => card))
+  expect(Buffer.byteLength(JSON.stringify(full))).toBeGreaterThan(256 * 1024)
 
-  const big = await app.inject({ method: 'POST', url, payload: file(Array.from({ length: 2_000 }, () => card)) })
+  const big = await app.inject({ method: 'POST', url, payload: full })
   expect(big.statusCode).toBe(201)
-  expect((await app.inject(`/api/decks/${big.json<DeckSummary>().id}`)).json<Deck>().cards).toHaveLength(2_000)
+  expect((await app.inject(`/api/decks/${big.json<DeckSummary>().id}`)).json<Deck>().cards).toHaveLength(200)
 
   const tooLarge = await app.inject({ method: 'POST', url, payload: file([{ front: 'f'.repeat(5 * 1024 * 1024), back: 'b' }]) })
   expect(tooLarge.statusCode).toBe(413)
@@ -238,6 +241,46 @@ test('does not export or import into decks and groups belonging to another owner
   expect((await app.inject({ method: 'POST', url: '/api/groups/not-an-id/import', payload: file })).statusCode).toBe(400)
   expect(await repo.listDecks(other, group.id)).toEqual([deck])
   expect(await db.selectFrom('cards').select('id').execute()).toEqual([])
+})
+
+test('limits card sides to 500 characters and names the side that is too long', async () => {
+  const { app } = getFixture()
+  const { deck } = await createDeckThroughApi()
+  const url = `/api/decks/${deck.id}/cards`
+  // An emoji is two UTF-16 units but one character.
+  const full = { front: '\ud83d\udc4b'.repeat(500), back: 'b'.repeat(500) }
+  const created = await app.inject({ method: 'POST', url, payload: full })
+  expect(created.statusCode).toBe(201)
+  const cardUrl = `${url}/${created.json<Card>().id}`
+
+  for (const [method, target] of [['POST', url], ['PUT', cardUrl]] as const) {
+    for (const side of ['front', 'back'] as const) {
+      const response = await app.inject({ method, url: target, payload: { ...full, [side]: 'x'.repeat(501) } })
+      expect(response.statusCode).toBe(400)
+      expect(response.json()).toEqual({ error: `The ${side} is too long (the limit is 500 characters).` })
+    }
+  }
+  expect((await app.inject(`/api/decks/${deck.id}`)).json<Deck>().cards).toEqual([created.json()])
+})
+
+test('answers 409 with a clear message when a deck or the deck quota is full', async () => {
+  const { app, db } = getFixture()
+  const { group, listUrl, deck } = await createDeckThroughApi()
+  await db.insertInto('cards').values(Array.from({ length: 200 }, () => ({
+    id: randomUUID(), deck_id: deck.id, created_at: '2025-01-01T00:00:00.000Z', front: 'f', back: 'b',
+  }))).execute()
+  const card = await app.inject({ method: 'POST', url: `/api/decks/${deck.id}/cards`, payload: cardText })
+  expect(card.statusCode).toBe(409)
+  expect(card.json()).toEqual({ error: 'This deck already has the maximum of 200 cards.' })
+
+  await db.insertInto('decks')
+    .values(Array.from({ length: 999 }, () => ({ id: randomUUID(), group_id: group.id, name: 'Seeded' }))).execute()
+  const file = { format: 'flashcards-deck', version: 1, name: 'Deck', cards: [] }
+  for (const [url, payload] of [[listUrl, { name: 'More' }], [`/api/groups/${group.id}/import`, file]] as const) {
+    const response = await app.inject({ method: 'POST', url, payload })
+    expect(response.statusCode).toBe(409)
+    expect(response.json()).toEqual({ error: 'You have reached the maximum of 1,000 decks.' })
+  }
 })
 
 test('rejects malformed input, client-selected identity and non-local browser access', async () => {

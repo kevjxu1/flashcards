@@ -246,5 +246,16 @@ test('exports a deck to a file, imports it back with the same text, and rejects 
   await expect(page.getByRole('alert')).toHaveText('That file is not valid JSON.')
   await expect(page.getByRole('button', { name: 'Broken', exact: true })).toHaveCount(0)
   expect(await (await request.get(listUrl)).json()).toHaveLength(2)
+
+  // Text over the limit is refused with a reason, and stays in the form so it can be shortened.
+  await editor.getByRole('button', { name: 'Add card' }).click()
+  await editor.getByLabel('Front content').fill('x'.repeat(501))
+  await editor.getByLabel('Back content').fill('Too long')
+  await editor.getByRole('button', { name: 'Save card' }).click()
+  await expect(editor.getByRole('alert')).toHaveText('The front is too long (the limit is 500 characters).')
+  await expect(editor.getByLabel('Front content')).toHaveValue('x'.repeat(501))
+  await editor.getByLabel('Front content').fill('x'.repeat(500))
+  await editor.getByRole('button', { name: 'Save card' }).click()
+  await expect(editor.getByRole('listitem')).toHaveCount(4)
   expect(browserErrors).toEqual([])
 })

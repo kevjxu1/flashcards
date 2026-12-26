@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { limits, parseDeckFile, toDeckFile } from '../src/deckFile.js'
+import { parseDeckFile, toDeckFile } from '../src/deckFile.js'
+import { limits } from '../src/limits.js'
 
 const valid = {
   format: 'flashcards-deck',
@@ -45,8 +46,9 @@ describe('parseDeckFile', () => {
   test('limits the number of cards', () => {
     const card = { front: 'F', back: 'B' }
     expect(rejected({ cards: undefined })).toBe('The file has no list of cards.')
-    expect(rejected({ cards: Array.from({ length: limits.importCards + 1 }, () => card) })).toMatch(/too many cards/)
-    expect(rejected({ cards: Array.from({ length: limits.importCards }, () => card) })).toBeUndefined()
+    expect(rejected({ cards: Array.from({ length: limits.cardsPerDeck + 1 }, () => card) }))
+      .toBe('The file has too many cards (the limit is 200).')
+    expect(rejected({ cards: Array.from({ length: limits.cardsPerDeck }, () => card) })).toBeUndefined()
   })
 
   test('names the first bad card and side, without repeating file content', () => {
@@ -56,7 +58,7 @@ describe('parseDeckFile', () => {
     expect(rejected({ cards: [{ front: '  ', back: 'B' }, good] })).toBe('Card 1: the front is empty.')
     expect(rejected({ cards: [{ front: 'F', back: 'x\u0000' }] })).toMatch(/^Card 1: the back contains/)
     expect(rejected({ cards: [{ front: 'F', back: 'secret'.padEnd(limits.cardSide + 1, 'x') }] }))
-      .toBe('Card 1: the back is too long (the limit is 10,000 characters).')
+      .toBe('Card 1: the back is too long (the limit is 500 characters).')
   })
 
   test('counts an emoji as one character, like typed input', () => {

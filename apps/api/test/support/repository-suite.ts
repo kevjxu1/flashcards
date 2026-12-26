@@ -96,7 +96,7 @@ export function describeRepository(name: string, open: () => Promise<RepositoryF
       const group = await repo().createGroup('owner', 'Group')
       const times = [Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 1, 0, 0, 0, 1)]
       const timed = createRepository(fixture.db, () => new Date(times.shift() ?? 0))
-      const cards = Array.from({ length: 250 }, (_, index) => ({ front: `Front ${index}`, back: `Back ${index} ${text.back}` }))
+      const cards = Array.from({ length: 150 }, (_, index) => ({ front: `Front ${index}`, back: `Back ${index} ${text.back}` }))
 
       const deck = await timed.importDeck('owner', group.id, 'Imported', cards)
       expect(deck).toEqual({ id: expect.any(String), groupId: group.id, name: 'Imported' })
@@ -104,10 +104,10 @@ export function describeRepository(name: string, open: () => Promise<RepositoryF
 
       const added = await timed.addCard('owner', deck!.id, { front: 'Added later', back: 'x' })
       const stored = (await timed.getDeck('owner', deck!.id))!.cards
-      expect(stored.slice(0, 250).map(({ front, back }) => ({ front, back }))).toEqual(cards)
+      expect(stored.slice(0, 150).map(({ front, back }) => ({ front, back }))).toEqual(cards)
       expect(stored.at(-1)).toEqual(added)
       const stamps = stored.map((card) => card.createdAt)
-      expect(new Set(stamps).size).toBe(251)
+      expect(new Set(stamps).size).toBe(151)
       expect(stamps.at(-2)).toBe('2026-01-01T00:00:00.000Z')
 
       const empty = await timed.importDeck('owner', group.id, 'Empty', [])
@@ -129,14 +129,104 @@ export function describeRepository(name: string, open: () => Promise<RepositoryF
       await ensureUser(fixture.db, 'owner')
       const group = await repo().createGroup('owner', 'Group')
       const failing = createRepository(fixture.db.withPlugin(failOnCardInsert(2)), clock)
-      const cards = Array.from({ length: 250 }, (_, index) => ({ front: `F${index}`, back: `B${index}` }))
+      const cards = Array.from({ length: 150 }, (_, index) => ({ front: `F${index}`, back: `B${index}` }))
 
       await expect(failing.importDeck('owner', group.id, 'Doomed', cards)).rejects.toThrow('injected failure')
       expect(await repo().listDecks('owner', group.id)).toEqual([])
       expect(await fixture.db.selectFrom('decks').select('id').execute()).toEqual([])
       expect(await fixture.db.selectFrom('cards').select('id').execute()).toEqual([])
     })
+    test('allows 1,000 decks per user across groups, counting both new and imported decks', async () => {
+      await ensureUser(fixture.db, 'owner')
+      await ensureUser(fixture.db, 'other')
+      const first = await repo().createGroup('owner', 'First')
+      const second = await repo().createGroup('owner', 'Second')
+      const theirs = await repo().createGroup('other', 'Theirs')
+      await seedDecks(fixture.db, first.id, 600)
+      await seedDecks(fixture.db, second.id, 399)
+
+      const last = (await repo().createDeck('owner', second.id, 'Number 1,000'))!
+      expect(last).toBeDefined()
+      const full = 'You have reached the maximum of 1,000 decks.'
+      await expect(repo().createDeck('owner', first.id, 'One too many')).rejects.toThrow(full)
+      await expect(repo().importDeck('owner', first.id, 'One too many', [text])).rejects.toThrow(full)
+      expect(await deckCount(fixture.db, first.id, second.id)).toBe(1_000)
+      expect(await fixture.db.selectFrom('cards').select('id').execute()).toEqual([])
+
+      expect(await repo().createDeck('other', theirs.id, 'Unaffected')).toBeDefined()
+      expect(await repo().createDeck('owner', theirs.id, 'Not my group')).toBeUndefined()
+      expect(await repo().deleteDeck('owner', last.id)).toBe(true)
+      expect(await repo().importDeck('owner', first.id, 'Freed slot', [text])).toBeDefined()
+    })
+
+    test('allows 200 cards per deck, and keeps a deck that is already larger usable', async () => {
+      await ensureUser(fixture.db, 'owner')
+      await ensureUser(fixture.db, 'other')
+      const group = await repo().createGroup('owner', 'Group')
+      const deck = (await repo().createDeck('owner', group.id, 'Deck'))!
+      await seedCards(fixture.db, deck.id, 199)
+      const full = 'This deck already has the maximum of 200 cards.'
+
+      const last = (await repo().addCard('owner', deck.id, text))!
+      expect(last).toMatchObject(text)
+      await expect(repo().addCard('owner', deck.id, text)).rejects.toThrow(full)
+      expect(await repo().addCard('other', deck.id, text)).toBeUndefined()
+      expect(await repo().deleteCard('owner', deck.id, last.id)).toBe(true)
+      expect(await repo().addCard('owner', deck.id, text)).toBeDefined()
+
+      // Data from before the limits, written directly, is kept.
+      await seedCards(fixture.db, deck.id, 50, 'x'.repeat(2_000))
+      const oversized = (await repo().getDeck('owner', deck.id))!.cards
+      expect(oversized).toHaveLength(250)
+      const long = oversized.find((card) => card.front.length === 2_000)!
+      expect(await repo().updateCard('owner', deck.id, long.id, text)).toMatchObject(text)
+      expect(await repo().deleteCard('owner', deck.id, long.id)).toBe(true)
+      await expect(repo().addCard('owner', deck.id, text)).rejects.toThrow(full)
+
+      const many = Array.from({ length: 201 }, () => text)
+      await expect(repo().importDeck('owner', group.id, 'Too big', many)).rejects.toThrow(full)
+      expect(await repo().listDecks('owner', group.id)).toEqual([deck])
+    })
+
+    test('lets only one of several simultaneous requests take the last slot', async () => {
+      await ensureUser(fixture.db, 'owner')
+      const group = await repo().createGroup('owner', 'Group')
+      const deck = (await repo().createDeck('owner', group.id, 'Deck'))!
+      await seedDecks(fixture.db, group.id, 998)
+      await seedCards(fixture.db, deck.id, 199)
+      // Runs the same kind of write on every pooled connection first. A connection new to these tables is slow
+      // enough on its first query that the attempts would run one after another and prove nothing.
+      await ensureUser(fixture.db, 'warm')
+      const warm = await repo().createGroup('warm', 'Warm')
+      await Promise.all(Array.from({ length: 8 }, () => repo().createDeck('warm', warm.id, 'Warm')))
+      const race = async (attempt: () => Promise<unknown>) =>
+        (await Promise.allSettled(Array.from({ length: 8 }, attempt))).filter((result) => result.status === 'fulfilled')
+
+      expect(await race(() => repo().createDeck('owner', group.id, 'Race'))).toHaveLength(1)
+      expect(await deckCount(fixture.db, group.id)).toBe(1_000)
+      expect(await race(() => repo().addCard('owner', deck.id, text))).toHaveLength(1)
+      expect((await repo().getDeck('owner', deck.id))?.cards).toHaveLength(200)
+    })
   })
+}
+
+// Fills tables directly, which is much faster than going through the repository.
+async function seedDecks(db: Kysely<Database>, groupId: string, count: number) {
+  await db.insertInto('decks')
+    .values(Array.from({ length: count }, () => ({ id: randomUUID(), group_id: groupId, name: 'Seeded' })))
+    .execute()
+}
+
+async function seedCards(db: Kysely<Database>, deckId: string, count: number, side = 'Seeded') {
+  await db.insertInto('cards')
+    .values(Array.from({ length: count }, () => ({
+      id: randomUUID(), deck_id: deckId, created_at: '2025-01-01T00:00:00.000Z', front: side, back: side,
+    })))
+    .execute()
+}
+
+async function deckCount(db: Kysely<Database>, ...groupIds: string[]) {
+  return (await db.selectFrom('decks').select('id').where('group_id', 'in', groupIds).execute()).length
 }
 
 // Makes the nth insert into the cards table fail, after earlier batches have already been written.

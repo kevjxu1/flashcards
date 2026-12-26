@@ -5,13 +5,14 @@ import helmet from '@fastify/helmet'
 import rateLimit from '@fastify/rate-limit'
 import fastifyStatic from '@fastify/static'
 import type { CardInput, NameInput, SessionInfo } from '@flashcards/contracts'
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import Fastify from 'fastify'
 import type { GoogleAuth } from './auth/google.js'
 import { endSession, holdLogin, readSession, safeReturnTo, startSession, takeLogin } from './auth/session.js'
 import type { HostedConfig } from './config.js'
 import type { FlashcardRepository } from './data/repository.js'
-import { limits, parseDeckFile, toDeckFile } from './deckFile.js'
+import { parseDeckFile, toDeckFile } from './deckFile.js'
+import { limits, QuotaError } from './limits.js'
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -147,6 +148,9 @@ export function createApp(repo: FlashcardRepository, options: AppOptions) {
     return notFound(reply)
   })
   fastify.setErrorHandler((error, request, reply) => {
+    if (error instanceof QuotaError) return reply.code(error.statusCode).send({ error: error.message })
+    const tooLong = longCardSideMessage(error)
+    if (tooLong) return reply.code(400).send({ error: tooLong })
     const status = error && typeof error === 'object' && 'statusCode' in error ? error.statusCode : undefined
     if (typeof status === 'number' && status >= 400 && status < 500) {
       const message = status === 413 ? 'Request is too large.'
@@ -294,6 +298,13 @@ function defineRoutes(
     { schema: { params: cardParams } }, async ({ ownerId, params }, reply) =>
       await repo.deleteCard(ownerId, params.deckId, params.cardId) ? reply.code(204).send() : notFound(reply),
   )
+}
+
+// Long card text is a mistake a user can easily make, so it is named instead of "Invalid request.".
+function longCardSideMessage(error: unknown) {
+  const [issue] = (error as Partial<FastifyError> | null)?.validation ?? []
+  const side = issue?.keyword === 'maxLength' ? /^\/(front|back)$/.exec(issue.instancePath)?.[1] : undefined
+  return side && `The ${side} is too long (the limit is ${limits.cardSide} characters).`
 }
 
 function errorCode(error: unknown) {
